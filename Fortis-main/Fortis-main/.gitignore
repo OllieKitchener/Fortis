@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.llama-cuda-ok
+desktop/data/
+training.zip
+.pytest_cache/
+fortis-out.log
+fortis-err.log
+.opencode/
+.openchamber/

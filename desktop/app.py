@@ -141,7 +141,7 @@ def _inject_external_link_handler(window) -> None:
         if (!href) return;
         if (href.startsWith('http://') || href.startsWith('https://')) {
             e.preventDefault();
-            fetch('/open-external', {
+            fetch('/api/open-external', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({url: href})

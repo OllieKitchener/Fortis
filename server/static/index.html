@@ -318,7 +318,17 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
 <script>
 const $ = (id) => document.getElementById(id);
 const api = (path, opts) => fetch(path, opts).then(async r => {
-  if (!r.ok) throw new Error((await r.text().catch(() => '')) || r.statusText);
+  if (!r.ok) {
+    const raw = await r.text().catch(() => '');
+    let msg = raw || r.statusText;
+    try {
+      const d = JSON.parse(raw).detail;
+      if (d) msg = typeof d === 'string' ? d : JSON.stringify(d);
+    } catch { /* not JSON; keep raw text */ }
+    const err = new Error(msg);
+    err.status = r.status;
+    throw err;
+  }
   return r.json();
 });
 
@@ -689,9 +699,10 @@ $('file-input').onchange = async () => {
 /* ---------- delete engagement dialog ---------- */
 const dlgDelEng = $('dlg-del-eng');
 
-function confirmDeleteEngagement(e) {
+async function confirmDeleteEngagement(e) {
   pendingDeleteId = e.id;
-  const fileCount = e.files ? e.files.length : 0;
+  let fileCount = 0;
+  try { fileCount = ((await api('/engagements/' + e.id)).files || []).length; } catch { /* show 0 */ }
   $('del-eng-info').innerHTML = `<strong>${esc(e.client_name)}</strong> — <strong>${esc(e.name)}</strong><br><span style="color:var(--muted)">Contains ${fileCount} file(s)</span>`;
   dlgDelEng.showModal();
 }
@@ -714,7 +725,7 @@ $('del-eng-confirm').onclick = async () => {
     updateComposerState();
     status('Engagement deleted.');
   } catch (e) {
-    if (e.message.includes('404')) {
+    if (e.status === 404) {
       status('Engagement already gone.');
       await loadEngagements();
     } else {
@@ -856,7 +867,7 @@ async function refreshModelDialog() {
     for (const [id, t] of groupTiers) {
       const div = document.createElement('div');
       const isRec = suggestedTiers[group.key] === id;
-      const isDisabled = t.min_vram_gb > 0 && hw.vram_gb < t.min_vram_gb;
+      const isDisabled = false;
       div.className = 'tier-opt' + (isDisabled ? ' disabled' : '');
       div.innerHTML = `
         <div><div class="t-name">${esc(t.label)}
@@ -908,10 +919,12 @@ async function pickTier(id, t, div, isDisabled) {
     return;
   }
   if (t.downloaded) {
-    await api('/api/model/select', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tier: id }),
-    });
+    try {
+      await api('/api/model/select', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: id }),
+      });
+    } catch (e) { status('Could not select model: ' + e.message, true); return; }
     status('Model switched to ' + id + '. It loads on your next message.');
     await refreshModelDialog();
     await refreshHealth();
@@ -921,9 +934,13 @@ async function pickTier(id, t, div, isDisabled) {
   $('dl-progress').style.display = 'block';
   $('dl-status').style.display = 'block';
   $('dl-status').textContent = 'Downloading…';
-  await api(`/api/model/download/${id}`, { method: 'POST' });
+  try {
+    await api(`/api/model/download/${id}`, { method: 'POST' });
+  } catch (e) { $('dl-status').textContent = 'Download failed: ' + e.message; return; }
   const timer = setInterval(async () => {
-    const p = await api('/api/model/download/progress');
+    let p;
+    try { p = await api('/api/model/download/progress'); }
+    catch (e) { clearInterval(timer); $('dl-status').textContent = 'Lost contact with server: ' + e.message; return; }
     $('dl-progress').firstElementChild.style.width = Math.round((p.progress || 0) * 100) + '%';
     $('dl-progress').setAttribute('aria-valuenow', String(Math.round((p.progress || 0) * 100)));
     if (p.error) {

@@ -73,7 +73,7 @@ class Settings:
     # Models are GGUF files managed by engine/model_manager.py, stored under
     # DATA_DIR/models. OLLAMA_* env vars are no longer used.
     models_dir: str = os.getenv("FORTIS_MODELS_DIR", os.path.join(DATA_DIR, "models"))
-    default_model_tier: str = os.getenv("FORTIS_MODEL_TIER", "full")
+    default_model_tier: str = os.getenv("FORTIS_MODEL_TIER", "auto")
     n_ctx: int = _env_int("FORTIS_N_CTX", "8192")
     n_gpu_layers: int = _env_int("FORTIS_N_GPU_LAYERS", "-1")  # -1 = engine decides
     # CPU inference tuning. -1 = auto (physical core count, hyperthreads

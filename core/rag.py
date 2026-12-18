@@ -2,6 +2,7 @@ from typing import List, Dict
 
 from .config import settings
 from . import vectorstore
+from .prompt_budget import fit_prompt
 
 SYSTEM_PERSONA = """You are Fortis, a senior cybersecurity consultant AI. You help clients \
 with security work: reviewing documents, configurations, code, and logs; explaining \
@@ -105,16 +106,15 @@ def build_chat_messages(
     if role in ROLE_PRESETS:
         system_content = SYSTEM_PERSONA + "\n\n" + ROLE_PRESETS[role]
 
+    question_block = (
+        f"\n\n=== Client question ===\n{user_message}\n\n"
+        "Answer as the consultant, using the framework references above "
+        "and your own cybersecurity knowledge."
+    )
+    # Keep prompt + reply inside the model's context window (see prompt_budget).
+    history, context = fit_prompt(system_content, history, context, question_block, settings.n_ctx)
+
     messages = [{"role": "system", "content": system_content}]
     messages.extend(history)
-    messages.append(
-        {
-            "role": "user",
-            "content": (
-                f"{context}\n\n=== Client question ===\n{user_message}\n\n"
-                "Answer as the consultant, using the framework references above "
-                "and your own cybersecurity knowledge."
-            ),
-        }
-    )
+    messages.append({"role": "user", "content": f"{context}{question_block}"})
     return messages

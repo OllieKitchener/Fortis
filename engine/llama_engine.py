@@ -23,6 +23,7 @@ from core.config import settings
 logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
+_INFER_LOCK = threading.Lock()  # one generation at a time per llama context
 _STATE: dict = {
     "model": None, "path": None, "error": None, "loading": False,
     "offload_level": None,
@@ -327,7 +328,8 @@ async def chat(
     limit = max_tokens if max_tokens is not None else (3072 if json_mode else 2048)
 
     def run() -> str:
-        out = _complete(llm, messages, temperature, limit)
+        with _INFER_LOCK:
+            out = _complete(llm, messages, temperature, limit)
         content = out["choices"][0]["message"].get("content", "") or ""
         content = _clean(content)
         if json_mode:
@@ -347,18 +349,19 @@ async def chat_stream(
 
     def run():
         try:
-            stream = _complete(llm, messages, temperature, 2048, stream=True)
-            in_reasoning = False
-            for part in stream:
-                delta = part["choices"][0].get("delta", {})
-                piece = delta.get("content") or ""
-                reasoning = delta.get("reasoning_content") or ""
-                if piece and "</think>" in piece:
-                    piece = piece.split("</think>")[-1]
-                if piece:
-                    loop.call_soon_threadsafe(queue.put_nowait, ("t", piece))
-                elif reasoning and not in_reasoning:
-                    in_reasoning = True  # suppress reasoning from the UI stream
+            with _INFER_LOCK:
+                stream = _complete(llm, messages, temperature, 2048, stream=True)
+                in_reasoning = False
+                for part in stream:
+                    delta = part["choices"][0].get("delta", {})
+                    piece = delta.get("content") or ""
+                    reasoning = delta.get("reasoning_content") or ""
+                    if piece and "</think>" in piece:
+                        piece = piece.split("</think>")[-1]
+                    if piece:
+                        loop.call_soon_threadsafe(queue.put_nowait, ("t", piece))
+                    elif reasoning and not in_reasoning:
+                        in_reasoning = True  # suppress reasoning from the UI stream
             loop.call_soon_threadsafe(queue.put_nowait, ("done", ""))
         except Exception as e:
             loop.call_soon_threadsafe(queue.put_nowait, ("error", str(e)))

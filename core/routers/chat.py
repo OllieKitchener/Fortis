@@ -1,3 +1,4 @@
+import logging
 from typing import List, Dict, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -13,6 +14,7 @@ from ..structured import FORMAT_INSTRUCTIONS, REPAIR_INSTRUCTIONS, detect_struct
 from .report import generate_report_result
 from engine import chat, chat_stream
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
@@ -123,9 +125,14 @@ async def chat_stream_endpoint(req: ChatRequest):
 
     async def generator():
         acc = []
-        async for token in chat_stream(messages):
-            acc.append(token)
-            yield token
+        try:
+            async for token in chat_stream(messages):
+                acc.append(token)
+                yield token
+        except Exception as e:
+            logger.exception("chat stream failed")
+            yield f"\n\n⚠️ Generation failed: {e}"
+            return
         await _persist_turn(req.engagement_id, req.message, "".join(acc))
 
     return StreamingResponse(generator(), media_type="text/plain")

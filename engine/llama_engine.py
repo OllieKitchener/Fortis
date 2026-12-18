@@ -24,6 +24,11 @@ logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()  # one generation at a time per llama context
+_LOCK_WAIT_S = 120  # max wait for a previous generation before failing loudly
+_BUSY_MSG = (
+    "The model is still busy with a previous request. Wait for it to finish "
+    "or restart Fortis if it never does."
+)
 _STATE: dict = {
     "model": None, "path": None, "error": None, "loading": False,
     "offload_level": None,
@@ -319,17 +324,21 @@ async def chat(
     json_mode: bool = False,
     max_tokens: int | None = None,
 ) -> str:
-    ensure_loaded()
-    llm = _STATE["model"]
     loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, ensure_loaded)  # never block the event loop
+    llm = _STATE["model"]
     # Resolve the default outside the executor closure: assigning to
     # max_tokens inside run() would make it a closure-local name and the
     # first read would raise UnboundLocalError.
     limit = max_tokens if max_tokens is not None else (3072 if json_mode else 2048)
 
     def run() -> str:
-        with _INFER_LOCK:
+        if not _INFER_LOCK.acquire(timeout=_LOCK_WAIT_S):
+            raise RuntimeError(_BUSY_MSG)
+        try:
             out = _complete(llm, messages, temperature, limit)
+        finally:
+            _INFER_LOCK.release()
         content = out["choices"][0]["message"].get("content", "") or ""
         content = _clean(content)
         if json_mode:
@@ -342,39 +351,49 @@ async def chat(
 async def chat_stream(
     messages: List[Dict[str, str]], temperature: float = 0.2
 ):
-    ensure_loaded()
-    llm = _STATE["model"]
     loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, ensure_loaded)  # never block the event loop
+    llm = _STATE["model"]
     queue: asyncio.Queue = asyncio.Queue()
+    cancel = threading.Event()  # set when the consumer goes away
 
     def run():
+        if not _INFER_LOCK.acquire(timeout=_LOCK_WAIT_S):
+            loop.call_soon_threadsafe(queue.put_nowait, ("error", _BUSY_MSG))
+            return
         try:
-            with _INFER_LOCK:
-                stream = _complete(llm, messages, temperature, 2048, stream=True)
-                in_reasoning = False
-                for part in stream:
-                    delta = part["choices"][0].get("delta", {})
-                    piece = delta.get("content") or ""
-                    reasoning = delta.get("reasoning_content") or ""
-                    if piece and "</think>" in piece:
-                        piece = piece.split("</think>")[-1]
-                    if piece:
-                        loop.call_soon_threadsafe(queue.put_nowait, ("t", piece))
-                    elif reasoning and not in_reasoning:
-                        in_reasoning = True  # suppress reasoning from the UI stream
+            stream = _complete(llm, messages, temperature, 2048, stream=True)
+            in_reasoning = False
+            for part in stream:
+                if cancel.is_set():
+                    break  # client disconnected: free the model for the next request
+                delta = part["choices"][0].get("delta", {})
+                piece = delta.get("content") or ""
+                reasoning = delta.get("reasoning_content") or ""
+                if piece and "</think>" in piece:
+                    piece = piece.split("</think>")[-1]
+                if piece:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("t", piece))
+                elif reasoning and not in_reasoning:
+                    in_reasoning = True  # suppress reasoning from the UI stream
             loop.call_soon_threadsafe(queue.put_nowait, ("done", ""))
         except Exception as e:
             loop.call_soon_threadsafe(queue.put_nowait, ("error", str(e)))
+        finally:
+            _INFER_LOCK.release()
 
     threading.Thread(target=run, daemon=True).start()
-    while True:
-        kind, payload = await queue.get()
-        if kind == "t":
-            yield payload
-        elif kind == "error":
-            raise RuntimeError(payload)
-        else:
-            break
+    try:
+        while True:
+            kind, payload = await queue.get()
+            if kind == "t":
+                yield payload
+            elif kind == "error":
+                raise RuntimeError(payload)
+            else:
+                break
+    finally:
+        cancel.set()
 
 
 def _is_cuda_oom_error(e: Exception) -> bool:

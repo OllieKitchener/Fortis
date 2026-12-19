@@ -73,7 +73,10 @@ if ($LASTEXITCODE -ne 0) {
     }
 
     if (Test-Path "$venvPy") {
-        & $venvPy -m pip uninstall --disable-pip-version-check --yes llama_cpp_python 2>$null | Out-Null
+        $installed = & cmd.exe /c "`"$venvPy`" -m pip list --format=freeze 2>nul"
+        if ($installed -match '(?m)^llama[-_]cpp[-_]python==') {
+            & cmd.exe /c "`"$venvPy`" -m pip uninstall --disable-pip-version-check --yes llama-cpp-python >nul 2>&1"
+        }
         $LASTEXITCODE = 0
     }
 
@@ -86,7 +89,10 @@ if ($LASTEXITCODE -ne 0) {
             Write-Host "  [ok] Engine installed (GPU-accelerated)"
         } else {
             Write-Host "       CUDA wheel failed to install or import - cleaning up and trying the CPU wheel..."
-            & $venvPy -m pip uninstall --disable-pip-version-check --yes llama_cpp_python 2>$null | Out-Null
+            $installed = & cmd.exe /c "`"$venvPy`" -m pip list --format=freeze 2>nul"
+        if ($installed -match '(?m)^llama[-_]cpp[-_]python==') {
+            & cmd.exe /c "`"$venvPy`" -m pip uninstall --disable-pip-version-check --yes llama-cpp-python >nul 2>&1"
+        }
             $LASTEXITCODE = 0
         }
     }
@@ -98,7 +104,10 @@ if ($LASTEXITCODE -ne 0) {
             Write-Host "  [ok] Engine installed (CPU)"
         } else {
             Write-Host "       CPU wheel unavailable - cleaning up and trying PyPI (may build from source)..."
-            & $venvPy -m pip uninstall --disable-pip-version-check --yes llama_cpp_python 2>$null | Out-Null
+            $installed = & cmd.exe /c "`"$venvPy`" -m pip list --format=freeze 2>nul"
+        if ($installed -match '(?m)^llama[-_]cpp[-_]python==') {
+            & cmd.exe /c "`"$venvPy`" -m pip uninstall --disable-pip-version-check --yes llama-cpp-python >nul 2>&1"
+        }
             $LASTEXITCODE = 0
         }
     }

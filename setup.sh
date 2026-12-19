@@ -88,7 +88,13 @@ if ! "$VPY" -c "import llama_cpp" >/dev/null 2>&1; then
     fi
 else
     echo "  [ok] AI engine present"
-    [ -f "$MARKER" ] || touch "$MARKER"
+    # Marker = "CUDA build verified": only for a GPU-capable build on an NVIDIA machine.
+    if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 \
+        && [ "$("$VPY" -c "import llama_cpp; print(llama_cpp.llama_supports_gpu_offload())" 2>/dev/null)" = "True" ]; then
+        [ -f "$MARKER" ] || touch "$MARKER"
+    else
+        rm -f "$MARKER"
+    fi
 fi
 
 # 5. offline self-test

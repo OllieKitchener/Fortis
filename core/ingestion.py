@@ -64,42 +64,6 @@ def _extract_docx(path: str) -> str:
         for row in table.rows:
             parts.append(" | ".join(cell.text for cell in row.cells))
     return "\n".join(parts)
-
-
-def _extract_pptx(path: str) -> str:
-    prs = pptx.Presentation(path)
-    parts = []
-    for i, slide in enumerate(prs.slides, start=1):
-        slide_text = [f"\n--- Slide {i} ---"]
-        for shape in slide.shapes:
-            if shape.has_text_frame:
-                slide_text.append(shape.text_frame.text)
-            if shape.has_table:
-                for row in shape.table.rows:
-                    slide_text.append(" | ".join(c.text for c in row.cells))
-        parts.append("\n".join(slide_text))
-    return "\n".join(parts)
-
-
-def _extract_xlsx(path: str) -> str:
-    wb = openpyxl.load_workbook(path, data_only=True)
-    parts = []
-    for sheet in wb.worksheets:
-        parts.append(f"\n--- Sheet: {sheet.title} ---")
-        for row in sheet.iter_rows(values_only=True):
-            if any(cell is not None for cell in row):
-                parts.append(" | ".join("" if c is None else str(c) for c in row))
-    return "\n".join(parts)
-
-
-def _extract_csv(path: str) -> str:
-    parts = []
-    with open(path, newline="", encoding="utf-8", errors="ignore") as f:
-        reader = csv.reader(f)
-        for row in reader:
-            parts.append(" | ".join(row))
-    return "\n".join(parts)
-
 def _extract_jsonl(path: str) -> str:
     parts = []
     with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -160,12 +124,48 @@ def load_dataset(file_path: str, max_rows: int | None = None) -> List[dict]:
                 items = [data]
         else:
             items = [{"value": data}]
-            items = [{"value": data}]
         for obj in items[:max_rows]:
             rows.append(obj if isinstance(obj, dict) else {"value": obj})
         return rows
 
     raise ValueError(f"Unsupported dataset format: {ext}")
+
+
+def _extract_pptx(path: str) -> str:
+    prs = pptx.Presentation(path)
+    parts = []
+    for i, slide in enumerate(prs.slides, start=1):
+        slide_text = [f"\n--- Slide {i} ---"]
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                slide_text.append(shape.text_frame.text)
+            if shape.has_table:
+                for row in shape.table.rows:
+                    slide_text.append(" | ".join(c.text for c in row.cells))
+        parts.append("\n".join(slide_text))
+    return "\n".join(parts)
+
+
+def _extract_xlsx(path: str) -> str:
+    wb = openpyxl.load_workbook(path, data_only=True)
+    parts = []
+    for sheet in wb.worksheets:
+        parts.append(f"\n--- Sheet: {sheet.title} ---")
+        for row in sheet.iter_rows(values_only=True):
+            if any(cell is not None for cell in row):
+                parts.append(" | ".join("" if c is None else str(c) for c in row))
+    return "\n".join(parts)
+
+
+def _extract_csv(path: str) -> str:
+    parts = []
+    with open(path, newline="", encoding="utf-8", errors="ignore") as f:
+        reader = csv.reader(f)
+        for row in reader:
+            parts.append(" | ".join(row))
+    return "\n".join(parts)
+
+
 def _extract_plaintext(path: str) -> str:
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         return f.read()

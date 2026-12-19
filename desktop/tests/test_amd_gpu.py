@@ -142,3 +142,14 @@ def test_vk_device_setting_exported_before_load(monkeypatch, tmp_path):
     finally:
         os.environ.pop("GGML_VK_VISIBLE_DEVICES", None)
         le._STATE.clear(); le._STATE.update(saved)
+
+
+def test_vulkan_build_beats_stale_cuda_marker(monkeypatch):
+    """setup.ps1 used to write the CUDA marker for any engine; a Vulkan build must still report vulkan."""
+    import engine.llama_engine as le
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.ModuleType("llama_cpp"))
+    monkeypatch.setattr("engine.hardware.cuda_marker_exists", lambda: True)
+    monkeypatch.setattr("engine.hardware.llama_gpu_backend", lambda: "vulkan")
+    assert le._backend_wheel() == "vulkan"
+    monkeypatch.setattr("engine.hardware.llama_gpu_backend", lambda: "")
+    assert le._backend_wheel() == "cuda"   # marker still honoured for a plain NVIDIA setup

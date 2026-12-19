@@ -2,10 +2,10 @@ import os
 import re
 import uuid
 
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Query
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 
 from ..config import settings
-from ..ingestion import extract_text, chunk_text_enriched, load_dataset
+from ..ingestion import extract_text, chunk_text_enriched
 from .. import vectorstore, store
 
 router = APIRouter(prefix="/upload", tags=["upload"])
@@ -49,23 +49,18 @@ async def upload_file(
         f.write(contents)
 
     try:
-        try:
-            text = extract_text(save_path)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        except Exception as e:
-            raise HTTPException(400, f"Could not parse file: {type(e).__name__}: {e}")
+        text = extract_text(save_path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"Could not parse file: {type(e).__name__}: {e}")
 
-        if not text.strip():
-            raise HTTPException(422, "No extractable text found in this file.")
+    if not text.strip():
+        raise HTTPException(422, "No extractable text found in this file.")
 
-        display_name = _safe_disk_filename(_clean_filename(file.filename)) or file.filename
-        chunks = chunk_text_enriched(text, display_name)
-        n_added = vectorstore.add_user_document_chunks(engagement_id, display_name, chunks)
-    except Exception:
-        if os.path.exists(save_path):
-            os.remove(save_path)
-        raise
+    display_name = _safe_disk_filename(_clean_filename(file.filename)) or file.filename
+    chunks = chunk_text_enriched(text, display_name)
+    n_added = vectorstore.add_user_document_chunks(engagement_id, display_name, chunks)
 
     return {
         "filename": display_name,

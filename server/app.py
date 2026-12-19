@@ -24,7 +24,7 @@ from core.main import app as core_app  # FastAPI app with all core routers
 import engine
 import engine.llama_engine
 import engine.model_manager as model_manager
-from engine.hardware import detect, suggest_tier, can_use_cuda, suggest_tiers
+from engine.hardware import detect, suggest_tier, can_use_cuda, can_use_gpu, suggest_tiers
 from server.orchestration import Orchestrator
 
 PORT = int(os.getenv("FORTIS_PORT", "8757"))
@@ -57,6 +57,7 @@ async def model_status():
     warning = await engine.check_model_available()
     hardware_info = engine.llama_engine.hardware_status(hw)
     hardware_info["can_cuda"] = can_use_cuda()
+    hardware_info["can_gpu"] = can_use_gpu()
     return {
         "hardware": hardware_info,
         "suggested_tier": suggest_tier(hw),

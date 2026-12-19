@@ -82,15 +82,19 @@ def model_status() -> Optional[str]:
 
 def _backend_wheel() -> str:
     """Which llama-cpp wheel flavor is usable: "cuda" when the verified CUDA
-    marker exists and llama_cpp imports, "cpu" when llama_cpp imports without
-    the marker, "none" when there is no llama_cpp at all."""
+    marker exists and llama_cpp imports, "vulkan"/"hip" for an AMD-capable
+    build, "cpu" when llama_cpp imports with no GPU backend, "none" when
+    there is no llama_cpp at all."""
     try:
         import llama_cpp  # noqa: F401
     except Exception:
         return "none"
     try:
-        from engine.hardware import cuda_marker_exists
-        return "cuda" if cuda_marker_exists() else "cpu"
+        from engine.hardware import cuda_marker_exists, llama_gpu_backend
+        if cuda_marker_exists():
+            return "cuda"
+        backend = llama_gpu_backend()
+        return backend if backend in ("vulkan", "hip", "cuda") else "cpu"
     except Exception:
         return "cpu"
 
@@ -118,6 +122,8 @@ def hardware_status(hw: Optional["Hardware"] = None) -> Dict[str, object]:
         "vram_gb": round(getattr(hw, "vram_gb", 0.0), 1),
         "ram_gb": round(getattr(hw, "ram_gb", 0.0), 1),
         "has_nvidia": bool(getattr(hw, "has_nvidia", False)),
+        "has_amd": bool(getattr(hw, "has_amd", False)),
+        "gpu_name": getattr(hw, "gpu_name", "") or "",
         "offload": offload,
         "offload_layers": level,
         "backend_wheel": _backend_wheel(),
@@ -128,26 +134,26 @@ def _auto_gpu_layers(path: Optional[str] = None) -> int:
     """Chooses n_gpu_layers when settings.n_gpu_layers is -1 (auto).
 
     An explicit value >= 0 is passed through verbatim. With a usable CUDA
-    build, full offload (999) requires free VRAM to cover the model file plus
+    or AMD (Vulkan/HIP) build, full offload (999) requires free VRAM to cover the model file plus
     an estimated KV cache of kv_gb = (n_ctx / 8192) * model_gb * 0.35 with a
     0.5 GB safety margin; otherwise a proportional layer count
     max(1, int(999 * free_vram / (model_gb + kv_gb))) clamped to 95% is used
     (llama.cpp scales its numeric layer parameter against the true layer
     count, so a fraction of 999 offloads roughly that fraction of layers).
-    Without CUDA this is always 0.
+    Without a GPU backend this is always 0.
     """
     try:
         if settings.n_gpu_layers >= 0:
             return settings.n_gpu_layers
-        from engine.hardware import can_use_cuda, free_vram_gb
-        if not can_use_cuda():
+        from engine.hardware import can_use_gpu, gpu_free_vram_gb
+        if not can_use_gpu():
             return 0
         if path is None:
             path = current_model_path()
         model_gb = _model_size_gb(path)
         kv_gb = (settings.n_ctx / 8192.0) * model_gb * 0.35
         need_gb = model_gb + kv_gb
-        free_gb = free_vram_gb()
+        free_gb = gpu_free_vram_gb()
         if free_gb >= need_gb + 0.5:
             return 999
         fraction = max(0.0, min(0.95, free_gb / need_gb if need_gb > 0 else 0.0))
@@ -203,6 +209,9 @@ def _load_sync() -> None:
     if _STATE["model"] is not None and _STATE["path"] == path:
         return  # already loaded
     try:
+        if settings.vk_device and "GGML_VK_VISIBLE_DEVICES" not in os.environ:
+            # must be set before llama.cpp initialises its backends
+            os.environ["GGML_VK_VISIBLE_DEVICES"] = settings.vk_device
         from llama_cpp import Llama
 
         n_threads = _resolved_threads()
@@ -229,7 +238,7 @@ def _load_sync() -> None:
             )
             t0 = time.time()
             try:
-                llm = Llama(
+                kwargs = dict(
                     model_path=path,
                     n_ctx=settings.n_ctx,
                     n_gpu_layers=n_gpu,
@@ -237,11 +246,14 @@ def _load_sync() -> None:
                     n_batch=settings.n_batch,
                     verbose=False,
                 )
+                if settings.flash_attn and n_gpu > 0:
+                    kwargs["flash_attn"] = True
+                llm = Llama(**kwargs)
                 break
             except Exception as e:
                 last_error = e
                 llm = None
-                if n_gpu <= 0 or not _is_cuda_oom_error(e):
+                if n_gpu <= 0 or not (_is_cuda_oom_error(e) or _is_generic_load_failure(e)):
                     raise
         if llm is None:
             if last_error is not None:
@@ -406,8 +418,23 @@ def _is_cuda_oom_error(e: Exception) -> bool:
             "cudaerror",
             "failed to allocate",
             "ggml_backend_cuda_buffer",
+            # Vulkan / HIP (AMD) equivalents
+            "out of device memory",
+            "outofdevicememory",
+            "vk::",
+            "hiperror",
+            "hipmalloc",
+            "ggml_backend_vk_buffer",
+            "unable to allocate",
         )
     )
+
+
+def _is_generic_load_failure(e: Exception) -> bool:
+    """With verbose=False llama.cpp often reports a GPU out-of-memory only as
+    a bare "Failed to load model from file"; with GPU layers requested that is
+    worth retrying with fewer layers before giving up."""
+    return "failed to load model" in str(e).lower()
 
 
 def unload() -> None:

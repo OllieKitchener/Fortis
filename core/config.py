@@ -81,6 +81,12 @@ class Settings:
     # assumes ~2 physical cores per 4 logical ones on desktop parts.
     n_threads: int = _env_int("FORTIS_N_THREADS", "-1")
     n_batch: int = _env_int("FORTIS_N_BATCH", "512")
+    # Vulkan (AMD/Intel) only: index of the GPU to use, as listed by
+    # `vulkaninfo --summary`. Empty = let llama.cpp choose (discrete first).
+    vk_device: str = os.getenv("FORTIS_VK_DEVICE", "")
+    # Flash attention cuts KV-cache memory and speeds long prompts on GPU.
+    # Off by default because support varies by driver/backend.
+    flash_attn: bool = os.getenv("FORTIS_FLASH_ATTN", "0") == "1"
     # When true, the report pipeline sizes map batches for slow backends
     # (fewer, larger LLM calls) and the UI surfaces a progress endpoint.
     # Kept as one switch so stub/test runs exercise the same code paths.

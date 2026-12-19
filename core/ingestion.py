@@ -37,6 +37,8 @@ def extract_text(file_path: str) -> str:
         return _extract_xlsx(file_path)
     if ext == ".csv":
         return _extract_csv(file_path)
+    if ext in (".jsonl", ".ndjson"):
+        return _extract_jsonl(file_path)
     if ext in CODE_EXTENSIONS or ext in (".txt", ".md"):
         return _extract_plaintext(file_path)
 
@@ -98,7 +100,72 @@ def _extract_csv(path: str) -> str:
             parts.append(" | ".join(row))
     return "\n".join(parts)
 
+def _extract_jsonl(path: str) -> str:
+    parts = []
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for line_no, line in enumerate(f, start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                record = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSONL at {path}:{line_no}: {exc.msg}") from exc
+            if isinstance(record, dict):
+                parts.append(" | ".join(f"{k}: {v}" for k, v in record.items()))
+            else:
+                parts.append(str(record))
+    return "\n".join(parts)
 
+
+def load_dataset(file_path: str, max_rows: int | None = None) -> List[dict]:
+    """Read a structured dataset (.csv, .json, .jsonl, .ndjson) into a list of dicts."""
+    ext = os.path.splitext(file_path)[1].lower()
+    rows: List[dict] = []
+
+    if ext == ".csv":
+        with open(file_path, newline="", encoding="utf-8", errors="replace") as f:
+            for row in csv.DictReader(f):
+                rows.append(dict(row))
+                if max_rows is not None and len(rows) >= max_rows:
+                    break
+        return rows
+
+    if ext in (".jsonl", ".ndjson"):
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            for line_no, line in enumerate(f, start=1):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    obj = json.loads(stripped)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"Invalid JSONL at {file_path}:{line_no}: {exc.msg}") from exc
+                rows.append(obj if isinstance(obj, dict) else {"value": obj})
+                if max_rows is not None and len(rows) >= max_rows:
+                    break
+        return rows
+
+    if ext == ".json":
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            items = data
+        elif isinstance(data, dict):
+            for key in ("items", "data", "rows", "records"):
+                if isinstance(data.get(key), list):
+                    items = data[key]
+                    break
+            else:
+                items = [data]
+        else:
+            items = [{"value": data}]
+            items = [{"value": data}]
+        for obj in items[:max_rows]:
+            rows.append(obj if isinstance(obj, dict) else {"value": obj})
+        return rows
+
+    raise ValueError(f"Unsupported dataset format: {ext}")
 def _extract_plaintext(path: str) -> str:
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         return f.read()

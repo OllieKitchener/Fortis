@@ -15,6 +15,13 @@ from core.config import settings
 from engine.hardware import Hardware
 
 
+@pytest.fixture(autouse=True)
+def _no_amd_gpu(monkeypatch):
+    """Keep CUDA-path tests independent of whatever GPU the host really has."""
+    monkeypatch.setattr("engine.hardware.amd_vram_gb", lambda: 0.0)
+    monkeypatch.setattr("engine.hardware.llama_gpu_backend", lambda: "")
+
+
 @pytest.fixture
 def engine_state(monkeypatch, tmp_path):
     """Resets llama_engine._STATE and points current_model_path at a small
@@ -316,7 +323,8 @@ def test_load_sync_auto_threads_uses_hardware_estimate(engine_state, fake_llama,
 def test_hardware_status_unknown_before_first_load(engine_state):
     status = engine_state.hardware_status(Hardware(ram_gb=16.0, vram_gb=6.0, has_nvidia=True))
     assert set(status) == {
-        "vram_gb", "ram_gb", "has_nvidia", "offload", "offload_layers", "backend_wheel",
+        "vram_gb", "ram_gb", "has_nvidia", "has_amd", "gpu_name",
+        "offload", "offload_layers", "backend_wheel",
     }
     assert status["offload"] == "unknown"
     assert status["vram_gb"] == 6.0

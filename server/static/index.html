@@ -838,7 +838,7 @@ async function refreshModelDialog() {
   hardwareInfo = st.hardware || null;
   const suggestedTiers = st.suggested_tiers || {};
   const suggestedChat = suggestedTiers.chat || st.suggested_tier;
-  $('hw-line').textContent = `Detected: ${hw.vram_gb > 0 ? hw.vram_gb + ' GB VRAM' : 'no NVIDIA GPU'} · ${hw.ram_gb} GB RAM → suggested: ${suggestedChat}`;
+  $('hw-line').textContent = `Detected: ${hw.vram_gb > 0 ? hw.vram_gb + ' GB VRAM' + (hw.gpu_name ? ' (' + hw.gpu_name + ')' : '') : (hw.has_amd ? 'AMD GPU found but not enabled for llama.cpp (CPU only)' : 'no supported GPU')} · ${hw.ram_gb} GB RAM → suggested: ${suggestedChat}`;
   renderHardwareStatusLine(st.hardware);
   const list = $('tier-list');
   list.innerHTML = '';
@@ -867,7 +867,7 @@ async function refreshModelDialog() {
     for (const [id, t] of groupTiers) {
       const div = document.createElement('div');
       const isRec = suggestedTiers[group.key] === id;
-      const isDisabled = false;
+      const isDisabled = t.min_vram_gb > 0 && hw.vram_gb < t.min_vram_gb && hw.ram_gb < t.size_gb * 3; // CPU+RAM can run it, just slower
       div.className = 'tier-opt' + (isDisabled ? ' disabled' : '');
       div.innerHTML = `
         <div><div class="t-name">${esc(t.label)}
@@ -894,7 +894,7 @@ function renderHardwareStatusLine(hwd) {
   const parts = [];
   const offload = hwd && hwd.offload;
   if (offload === 'full') {
-    parts.push('GPU: all layers offloaded (CUDA)');
+    parts.push('GPU: all layers offloaded' + (hwd.backend_wheel && hwd.backend_wheel !== 'cpu' ? ' (' + hwd.backend_wheel.toUpperCase() + ')' : ''));
   } else if (offload === 'partial') {
     const n = Number(hwd.offload_layers !== undefined ? hwd.offload_layers : hwd.layers_offloaded);
     parts.push('GPU: partial offload' + (Number.isFinite(n) && n > 0 ? ' (' + n + ' of layers)' : ''));
@@ -903,6 +903,9 @@ function renderHardwareStatusLine(hwd) {
   }
   if (hwd && hwd.backend_wheel === 'cpu' && hwd.has_nvidia) {
     parts.push('GPU detected but CUDA engine not installed — re-run setup to enable GPU acceleration.');
+  }
+  if (hwd && hwd.backend_wheel === 'cpu' && hwd.has_amd && !hwd.has_nvidia) {
+    parts.push('AMD GPU detected but this llama.cpp build is CPU-only — run scripts/install-amd-gpu.ps1 (see docs/AMD_GPU.md).');
   }
   if (!parts.length) {
     el.style.display = 'none';

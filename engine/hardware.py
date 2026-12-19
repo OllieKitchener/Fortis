@@ -21,8 +21,10 @@ from typing import Dict
 @dataclass
 class Hardware:
     ram_gb: float
-    vram_gb: float          # 0.0 if no dedicated NVIDIA GPU detected
+    vram_gb: float          # usable GPU memory: NVIDIA, or AMD when llama.cpp can offload to it
     has_nvidia: bool
+    has_amd: bool = False   # an AMD GPU was found (whether or not llama.cpp can use it)
+    gpu_name: str = ""
 
 
 def cuda_marker_exists() -> bool:
@@ -36,6 +38,176 @@ def can_use_cuda() -> bool:
     NVIDIA GPU is present AND the install-time marker was written by the
     setup script (which verified the CUDA wheel imported)."""
     return _vram_gb() > 0.0 and cuda_marker_exists()
+
+
+# ---- AMD / generic GPU support (Vulkan or HIP builds of llama.cpp) -------------
+#
+# NVIDIA is probed through pynvml/nvidia-smi above. AMD cards expose no such
+# CLI on Windows, and Win32_VideoController.AdapterRAM is a 32-bit field that
+# caps at ~4 GB, so the real size is read from the display-adapter registry
+# key (Windows) or amdgpu sysfs (Linux).
+
+_AMD_RESERVE_GB = 1.5   # leave room for the desktop/compositor on Windows
+_DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+
+
+def _vendor_of(text: str) -> str:
+    t = (text or "").lower()
+    if "nvidia" in t:
+        return "nvidia"
+    if "amd" in t or "radeon" in t or "advanced micro" in t:
+        return "amd"
+    if "intel" in t:
+        return "intel"
+    return ""
+
+
+def _as_int(value) -> int:
+    if isinstance(value, (bytes, bytearray)):
+        return int.from_bytes(bytes(value)[:8], "little")
+    try:
+        return int(value)
+    except Exception:
+        return 0
+
+
+def _windows_gpus() -> list:
+    """[(name, vendor, vram_gb)] from the display-adapter registry class."""
+    import winreg  # type: ignore
+
+    def val(key, name):
+        try:
+            return winreg.QueryValueEx(key, name)[0]
+        except OSError:
+            return None
+
+    gpus = []
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _DISPLAY_CLASS) as cls:
+        i = 0
+        while True:
+            try:
+                sub = winreg.EnumKey(cls, i)
+            except OSError:
+                break
+            i += 1
+            if not sub.isdigit():
+                continue
+            try:
+                with winreg.OpenKey(cls, sub) as k:
+                    name = val(k, "DriverDesc") or ""
+                    if not name:
+                        continue
+                    vendor = _vendor_of(f"{name} {val(k, 'ProviderName') or ''}")
+                    mem = _as_int(val(k, "HardwareInformation.qwMemorySize"))
+                    if mem <= 0:
+                        mem = _as_int(val(k, "HardwareInformation.MemorySize"))
+                    gpus.append((str(name), vendor, mem / (1024 ** 3)))
+            except OSError:
+                continue
+    return gpus
+
+
+def _linux_amd_gpus() -> list:
+    import glob
+    gpus = []
+    for dev in glob.glob("/sys/class/drm/card*/device"):
+        try:
+            with open(os.path.join(dev, "vendor")) as f:
+                if f.read().strip().lower() != "0x1002":
+                    continue
+            with open(os.path.join(dev, "mem_info_vram_total")) as f:
+                total = int(f.read().strip())
+        except Exception:
+            continue
+        gpus.append(("AMD GPU", "amd", total / (1024 ** 3)))
+    return gpus
+
+
+def list_gpus() -> list:
+    """Best-effort [(name, vendor, vram_gb)]. Never raises."""
+    try:
+        if platform.system() == "Windows":
+            return _windows_gpus()
+        if platform.system() == "Linux":
+            return _linux_amd_gpus()
+    except Exception:
+        pass
+    return []
+
+
+def amd_vram_gb() -> float:
+    """Dedicated VRAM of the largest AMD GPU (the integrated one is ignored
+    because the discrete card is always larger); 0.0 when none is found."""
+    sizes = [v for _, vendor, v in list_gpus() if vendor == "amd"]
+    return max(sizes) if sizes else 0.0
+
+
+def amd_gpu_name() -> str:
+    best = max(((v, n) for n, vendor, v in list_gpus() if vendor == "amd"), default=None)
+    return best[1] if best else ""
+
+
+def amd_free_vram_gb() -> float:
+    """Free VRAM on the AMD GPU. Exact on Linux (sysfs); on Windows there is
+    no cheap query, so total minus a fixed desktop reserve is used."""
+    total = amd_vram_gb()
+    if total <= 0:
+        return 0.0
+    if platform.system() == "Linux":
+        import glob
+        for dev in glob.glob("/sys/class/drm/card*/device"):
+            try:
+                with open(os.path.join(dev, "vendor")) as f:
+                    if f.read().strip().lower() != "0x1002":
+                        continue
+                with open(os.path.join(dev, "mem_info_vram_total")) as f:
+                    t = int(f.read().strip())
+                with open(os.path.join(dev, "mem_info_vram_used")) as f:
+                    u = int(f.read().strip())
+                return max(0.0, (t - u) / (1024 ** 3))
+            except Exception:
+                continue
+    return max(0.0, total - _AMD_RESERVE_GB)
+
+
+def llama_gpu_backend() -> str:
+    """GPU backend compiled into the installed llama-cpp-python: 'cuda',
+    'vulkan', 'hip', 'metal', 'sycl', 'gpu' (unknown flavour) or '' for a
+    CPU-only build / no llama_cpp. Uses llama.cpp's own capability query."""
+    try:
+        import llama_cpp  # type: ignore
+        if not bool(llama_cpp.llama_supports_gpu_offload()):
+            return ""
+    except Exception:
+        return ""
+    try:
+        lib = os.path.join(os.path.dirname(llama_cpp.__file__), "lib")
+        names = " ".join(os.listdir(lib)).lower()
+        for key, label in (("ggml-vulkan", "vulkan"), ("ggml-hip", "hip"), ("ggml-cuda", "cuda"),
+                           ("ggml-metal", "metal"), ("ggml-sycl", "sycl")):
+            if key in names:
+                return label
+    except Exception:
+        pass
+    return "gpu"
+
+
+def amd_offload_ready() -> bool:
+    """AMD GPU present AND llama.cpp was built with a backend that can use it."""
+    return amd_vram_gb() > 0.0 and llama_gpu_backend() in ("vulkan", "hip", "gpu")
+
+
+def can_use_gpu() -> bool:
+    """CUDA (NVIDIA) or Vulkan/HIP (AMD) offload is available."""
+    return can_use_cuda() or amd_offload_ready()
+
+
+def gpu_free_vram_gb() -> float:
+    """Free VRAM on whichever GPU llama.cpp will offload to."""
+    free = free_vram_gb()
+    if free > 0.0:
+        return free
+    return amd_free_vram_gb() if amd_offload_ready() else 0.0
 
 
 def free_vram_gb() -> float:
@@ -142,7 +314,16 @@ def _has_nvidia() -> bool:
 
 
 def detect() -> Hardware:
-    return Hardware(ram_gb=_ram_gb(), vram_gb=_vram_gb(), has_nvidia=_has_nvidia())
+    nv = _vram_gb()
+    amd = amd_vram_gb()
+    vram = nv
+    name = ""
+    if nv <= 0.0 and amd > 0.0 and amd_offload_ready():
+        # only advertise AMD VRAM for tier selection when it will really be used
+        vram = amd
+    if amd > 0.0:
+        name = amd_gpu_name()
+    return Hardware(ram_gb=_ram_gb(), vram_gb=vram, has_nvidia=nv > 0.0, has_amd=amd > 0.0, gpu_name=name)
 
 
 def suggest_tiers(hw: Hardware) -> Dict[str, str]:

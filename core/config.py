@@ -84,6 +84,15 @@ class Settings:
     # Vulkan (AMD/Intel) only: index of the GPU to use, as listed by
     # `vulkaninfo --summary`. Empty = let llama.cpp choose (discrete first).
     vk_device: str = os.getenv("FORTIS_VK_DEVICE", "")
+    # How much VRAM Fortis may plan around when it sizes the context window.
+    # 0 = auto (use the free VRAM). With a GPU build, a bigger budget means a
+    # bigger context window, which means room for longer reports.
+    vram_budget_gb: float = float(os.getenv("FORTIS_VRAM_BUDGET_GB", "0") or 0)
+    # Upper bound for the automatic context size (models are trained for 32k+;
+    # going beyond that costs quality and memory for little gain).
+    n_ctx_max: int = _env_int("FORTIS_N_CTX_MAX", "32768")
+    # Reply budget for report/analysis JSON. 0 = auto (grows with the context).
+    report_max_tokens: int = _env_int("FORTIS_REPORT_MAX_TOKENS", "0")
     # Reasoning ("thinking") models. Off by default: thinking burns the token
     # budget, slows answers and broke JSON reports. Only affects models whose
     # chat template has an enable_thinking switch (Qwen3.x); models that always

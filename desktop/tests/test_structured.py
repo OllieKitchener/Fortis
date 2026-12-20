@@ -133,7 +133,7 @@ def test_run_structured_turn_retries_on_bad_mermaid(monkeypatch):
     
     call_count = 0
     
-    async def fake_chat_bad_then_good(messages, temperature=0.2, json_mode=False):
+    async def fake_chat_bad_then_good(messages, temperature=0.2, json_mode=False, max_tokens=None):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
@@ -168,7 +168,7 @@ def test_run_structured_turn_both_attempts_bad(monkeypatch):
     
     call_count = 0
     
-    async def fake_chat_always_bad(messages, temperature=0.2, json_mode=False):
+    async def fake_chat_always_bad(messages, temperature=0.2, json_mode=False, max_tokens=None):
         nonlocal call_count
         call_count += 1
         return """Bad diagram both times:

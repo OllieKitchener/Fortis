@@ -16,6 +16,12 @@ from engine.hardware import Hardware
 
 
 @pytest.fixture(autouse=True)
+def _fixed_context(monkeypatch):
+    """These tests are about GPU-layer fallback; context auto-sizing has its own tests."""
+    monkeypatch.setattr("engine.llama_engine._auto_n_ctx", lambda p: settings.n_ctx)
+
+
+@pytest.fixture(autouse=True)
 def _no_amd_gpu(monkeypatch):
     """Keep CUDA-path tests independent of whatever GPU the host really has."""
     monkeypatch.setattr("engine.hardware.amd_vram_gb", lambda: 0.0)

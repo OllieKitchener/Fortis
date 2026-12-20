@@ -19,6 +19,7 @@ import time
 from typing import List, Dict, Optional
 
 from core.config import settings
+from core.errors import GenerationTruncated
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +165,47 @@ def _auto_gpu_layers(path: Optional[str] = None) -> int:
         return 0
 
 
+_CTX_STEPS = (8192, 12288, 16384, 24576, 32768, 49152, 65536)
+_CTX_BASE: dict = {}  # model path -> the tier/default context it started from
+
+
+def _auto_n_ctx(path: Optional[str]) -> int:
+    """Context window for this load.
+
+    Never below the tier default. An explicit FORTIS_N_CTX always wins. With a
+    usable GPU the window grows to the largest step whose weights + KV cache
+    fit the VRAM budget, so a bigger card buys room for longer reports.
+    """
+    base = _CTX_BASE.setdefault(path, settings.n_ctx)
+    env = os.getenv("FORTIS_N_CTX")
+    if env:
+        try:
+            return max(512, int(env))
+        except ValueError:
+            pass
+    if settings.n_gpu_layers == 0:
+        return base
+    try:
+        from engine.hardware import can_use_gpu, gpu_free_vram_gb
+        if not can_use_gpu():
+            return base
+        free = gpu_free_vram_gb()
+        budget = min(settings.vram_budget_gb, free) if settings.vram_budget_gb > 0 else free * 0.95
+        model_gb = _model_size_gb(path)
+        if model_gb <= 0:
+            return base
+        best = base
+        for ctx in _CTX_STEPS:
+            if ctx > settings.n_ctx_max:
+                break
+            need = model_gb * 1.1 + (ctx / 8192.0) * model_gb * 0.35
+            if need <= budget:
+                best = max(best, ctx)
+        return best
+    except Exception:
+        return base
+
+
 def _model_size_gb(path: Optional[str]) -> float:
     """GGUF size in GiB; 0.0 when the file is missing/unreadable."""
     if not path:
@@ -217,6 +259,9 @@ def _load_sync() -> None:
         from llama_cpp import Llama
 
         n_threads = _resolved_threads()
+        base_ctx = _CTX_BASE.setdefault(path, settings.n_ctx)
+        grown_ctx = _auto_n_ctx(path)
+        settings.n_ctx = grown_ctx          # everything that budgets prompts reads this
         known = _STATE.get("offload_level")
         if known is not None:
             first = known
@@ -224,25 +269,31 @@ def _load_sync() -> None:
             first = settings.n_gpu_layers
             if first == -1:
                 first = _auto_gpu_layers(path)
-        attempts = [first] + _oom_ladder(first)
+        # (gpu layers, context). A grown context that does not fit is dropped
+        # back to the tier default before GPU layers are given up.
+        attempts = [(first, grown_ctx)]
+        if grown_ctx > base_ctx:
+            attempts.append((first, base_ctx))
+        attempts += [(n, base_ctx) for n in _oom_ladder(first)]
 
         llm = None
         last_error: Optional[Exception] = None
-        for i, n_gpu in enumerate(attempts):
+        for i, (n_gpu, ctx) in enumerate(attempts):
             if i > 0:
                 logger.warning(
-                    "GPU offload failed at n_gpu_layers=%d (%s); retrying with n_gpu_layers=%d",
-                    attempts[i - 1], last_error, n_gpu,
+                    "GPU load failed at n_gpu_layers=%d n_ctx=%d (%s); retrying with n_gpu_layers=%d n_ctx=%d",
+                    attempts[i - 1][0], attempts[i - 1][1], last_error, n_gpu, ctx,
                 )
+            settings.n_ctx = ctx
             logger.info(
                 "Loading GGUF: %s (n_gpu_layers=%s, n_ctx=%d, n_threads=%d, n_batch=%d)",
-                os.path.basename(path), n_gpu, settings.n_ctx, n_threads, settings.n_batch,
+                os.path.basename(path), n_gpu, ctx, n_threads, settings.n_batch,
             )
             t0 = time.time()
             try:
                 kwargs = dict(
                     model_path=path,
-                    n_ctx=settings.n_ctx,
+                    n_ctx=ctx,
                     n_gpu_layers=n_gpu,
                     n_threads=n_threads,
                     n_batch=settings.n_batch,
@@ -274,7 +325,7 @@ def _load_sync() -> None:
         _STATE["path"] = path
         _STATE["error"] = None
         _STATE["offload_level"] = n_gpu
-        logger.info("Model ready in %.1fs (n_gpu_layers=%d)", time.time() - t0, n_gpu)
+        logger.info("Model ready in %.1fs (n_gpu_layers=%d, n_ctx=%d)", time.time() - t0, n_gpu, settings.n_ctx)
     except Exception as e:
         _STATE["model"] = None
         _STATE["path"] = None
@@ -479,6 +530,9 @@ async def chat(
     # max_tokens inside run() would make it a closure-local name and the
     # first read would raise UnboundLocalError.
     limit = _generation_limit(messages, max_tokens if max_tokens is not None else (3072 if json_mode else 2048))
+    # never ask for more reply tokens than the window can hold next to the prompt
+    est_prompt = sum(len(m.get("content", "")) for m in messages) // 3 + 64
+    limit = min(limit, max(64, settings.n_ctx - est_prompt - 32))  # only ever lowers a request
 
     def run() -> str:
         if not _INFER_LOCK.acquire(timeout=_LOCK_WAIT_S):
@@ -489,8 +543,11 @@ async def chat(
             raise _friendly_engine_error(ve) from ve
         finally:
             _INFER_LOCK.release()
-        raw = out["choices"][0]["message"].get("content", "") or ""
+        choice = out["choices"][0]
+        raw = choice["message"].get("content", "") or ""
         content = _clean(raw)
+        if json_mode and choice.get("finish_reason") == "length":
+            raise GenerationTruncated(content, limit)
         if raw.strip() and not content:
             raise RuntimeError(NO_ANSWER_MSG)
         if json_mode:

@@ -69,7 +69,7 @@ def stub_llm(monkeypatch, call_log):
     other json_mode calls get the full report, and conversational calls get a
     stub reply. Records the first 40 chars of each system prompt."""
 
-    async def fake_chat(messages, temperature=0.2, json_mode=False):
+    async def fake_chat(messages, temperature=0.2, json_mode=False, max_tokens=None):
         system_content = messages[0]["content"] if messages else ""
         call_log.append(system_content[:40])
 

@@ -66,7 +66,7 @@ def stub_llm(monkeypatch, call_log):
     """Same canned-response routing as test_integration: map/reduce/json prompts
     get stub JSON, everything else gets the stub conversational line."""
 
-    async def fake_chat(messages, temperature=0.2, json_mode=False):
+    async def fake_chat(messages, temperature=0.2, json_mode=False, max_tokens=None):
         system_content = messages[0]["content"] if messages else ""
         call_log.append(system_content[:40])
         if "ONE batch of excerpts" in system_content:

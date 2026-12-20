@@ -66,7 +66,7 @@ def stub_llm(monkeypatch, call_log):
     """Routes core.llm.chat calls to canned responses based on which system
     prompt is in play, and records every call for assertions."""
 
-    async def fake_chat(messages, temperature=0.2, json_mode=False):
+    async def fake_chat(messages, temperature=0.2, json_mode=False, max_tokens=None):
         system_content = messages[0]["content"] if messages else ""
         call_log.append(system_content[:40])
 
@@ -476,7 +476,7 @@ def test_report_with_zero_findings_renders(client, monkeypatch):
         "recommendations_summary": ["Continue monitoring"],
     }
     
-    async def fake_chat_zero(messages, temperature=0.2, json_mode=False):
+    async def fake_chat_zero(messages, temperature=0.2, json_mode=False, max_tokens=None):
         system_content = messages[0]["content"] if messages else ""
         if "ONE batch of excerpts" in system_content:
             return _json.dumps({"key_points": ["all clear"], "findings": []})

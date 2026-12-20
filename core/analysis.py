@@ -23,7 +23,7 @@ router) don't need to know or care which path ran.
 """
 import json
 import logging
-from typing import List, Dict, Tuple
+from typing import List, Dict, Tuple, Optional
 
 from . import vectorstore, store, progress
 from .config import settings
@@ -31,6 +31,7 @@ from engine import chat
 from .reports.schema import SecurityReport
 from .token_utils import count_tokens
 from .ingestion import chunk_text
+from .errors import GenerationTruncated
 from .prompt_budget import prompt_budget, est_tokens, CHARS_PER_TOKEN
 from .structured import is_valid_mermaid
 
@@ -167,12 +168,20 @@ class MalformedModelOutput(ValueError):
     """The model answered, but not with usable JSON / schema."""
 
 
+def _report_gen_tokens() -> int:
+    """Reply budget for report JSON: grows with the context window, because a
+    full report is long and a reply cut off at the limit is unusable JSON."""
+    if settings.report_max_tokens > 0:
+        return settings.report_max_tokens
+    return min(8192, max(_REPORT_GEN_TOKENS, settings.n_ctx // 4))
+
+
 def _prompt_chars_budget(system_prompt: str) -> int:
     """Characters of user content that fit next to *system_prompt* and the
     reply inside the model window. Sizing matters: a prompt that overflows the
     window makes llama.cpp raise a ValueError, which used to be misreported as
     malformed JSON."""
-    tokens = prompt_budget(settings.n_ctx, reserve=_REPORT_GEN_TOKENS) - est_tokens(system_prompt) - 32
+    tokens = prompt_budget(settings.n_ctx, reserve=_report_gen_tokens()) - est_tokens(system_prompt) - 32
     return max(1500, tokens * CHARS_PER_TOKEN)
 
 
@@ -292,30 +301,115 @@ def _engagement_header(engagement_id: str) -> str:
     )
 
 
+def _json_scan(prefix: str):
+    """(inside_string, open_brackets) after reading *prefix*."""
+    stack, in_str, esc = [], False, False
+    for ch in prefix:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]" and stack:
+            stack.pop()
+    return in_str, stack
+
+
+def _repair_truncated_json(text: str) -> Optional[Dict]:
+    """Recover the complete part of a JSON object that was cut off mid-way by
+    dropping the unfinished tail and closing what is still open. Returns None
+    when nothing usable can be recovered."""
+    import re
+    text = re.sub(r"^```(?:json)?\s*", "", (text or "").strip())
+    if not text.startswith("{"):
+        return None
+    # Cut only where a value is complete and nesting is shallow (top-level
+    # members, or whole elements of a top-level array). Cutting inside a
+    # nested object would keep a half-finished finding that fails validation.
+    cuts = [len(text)]
+    stack, in_str, esc = [], False, False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+            if len(stack) <= 2:
+                cuts.append(i + 1)
+        elif ch == "," and len(stack) <= 2:
+            cuts.append(i)
+    for pos in sorted(set(cuts), reverse=True)[:400]:
+        cand = text[:pos].rstrip().rstrip(",:").rstrip()
+        in_str, stack = _json_scan(cand)
+        if in_str:
+            cand += '"'
+        cand += "".join("}" if b == "{" else "]" for b in reversed(stack))
+        try:
+            data = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and data:
+            return data
+    return None
+
+
 async def _call_json(system_prompt: str, user_content: str) -> Dict:
-    # Only malformed model output is retried. Engine errors (context overflow,
+    # Only genuine output problems are retried. Engine errors (context overflow,
     # model not loaded, busy) propagate unchanged: retrying cannot fix them and
     # relabelling them "malformed" hid the real cause.
-    try:
-        return await _call_json_once(system_prompt, user_content)
-    except MalformedModelOutput:
-        logger.warning("Malformed analysis JSON; retrying once")
-    try:
-        return await _call_json_once(system_prompt, user_content)
-    except MalformedModelOutput:
-        logger.error("Model returned invalid JSON twice")
-        raise MalformedModelOutput("Analysis model returned malformed output. Try again.")
+    gen = _report_gen_tokens()
+    for attempt in range(2):
+        try:
+            return await _call_json_once(system_prompt, user_content, gen)
+        except GenerationTruncated as e:
+            repaired = _repair_truncated_json(e.partial)
+            if repaired is not None:
+                logger.warning("Report was cut off at %d tokens; recovered the complete part", e.limit)
+                return repaired
+            room = settings.n_ctx - est_tokens(system_prompt + user_content) - 128
+            bigger = min(gen * 2, room)
+            if attempt == 0 and bigger > gen:
+                logger.warning("Reply cut off at %d tokens; retrying with %d", gen, bigger)
+                gen = bigger
+                continue
+            raise MalformedModelOutput(
+                f"The report was cut off at the model's {gen}-token output limit. "
+                "Raise FORTIS_N_CTX or FORTIS_REPORT_MAX_TOKENS, or upload less at once."
+            )
+        except MalformedModelOutput:
+            logger.warning("Malformed analysis JSON%s", "; retrying once" if attempt == 0 else "")
+    logger.error("Model returned invalid JSON twice")
+    raise MalformedModelOutput("Analysis model returned malformed output. Try again.")
 
 
-async def _call_json_once(system_prompt: str, user_content: str) -> Dict:
+async def _call_json_once(system_prompt: str, user_content: str, max_tokens: Optional[int] = None) -> Dict:
     raw = await chat(
         [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_content}],
         temperature=0.1,
         json_mode=True,
+        max_tokens=max_tokens,
     )
     try:
         data = _parse_json_response(raw)
     except json.JSONDecodeError as e:
+        logger.warning("Unparseable model output (%d chars). head=%r ... tail=%r",
+                       len(raw), raw[:200], raw[-200:])
         raise MalformedModelOutput(str(e)) from e
     if not isinstance(data, dict):
         raise MalformedModelOutput("JSON root is not an object")

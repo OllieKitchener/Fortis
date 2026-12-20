@@ -1,0 +1,18 @@
+{
+  "_note": "Small offline seed of well-known entries from CISA's Known Exploited Vulnerabilities catalogue. NOT the full catalogue: used only when no cached or live copy is available. Refresh to get the complete, current list.",
+  "entries": {
+    "CVE-2014-0160": {"name": "OpenSSL Information Disclosure (Heartbleed)", "vendor": "OpenSSL", "product": "OpenSSL"},
+    "CVE-2017-0144": {"name": "Microsoft SMBv1 Remote Code Execution (EternalBlue)", "vendor": "Microsoft", "product": "SMBv1"},
+    "CVE-2017-5638": {"name": "Apache Struts Remote Code Execution", "vendor": "Apache", "product": "Struts"},
+    "CVE-2019-0708": {"name": "Microsoft Remote Desktop Services Remote Code Execution (BlueKeep)", "vendor": "Microsoft", "product": "Remote Desktop Services"},
+    "CVE-2020-1472": {"name": "Microsoft Netlogon Privilege Escalation (Zerologon)", "vendor": "Microsoft", "product": "Netlogon"},
+    "CVE-2021-26855": {"name": "Microsoft Exchange Server SSRF (ProxyLogon)", "vendor": "Microsoft", "product": "Exchange Server"},
+    "CVE-2021-34527": {"name": "Microsoft Windows Print Spooler Remote Code Execution (PrintNightmare)", "vendor": "Microsoft", "product": "Windows Print Spooler"},
+    "CVE-2021-41773": {"name": "Apache HTTP Server Path Traversal", "vendor": "Apache", "product": "HTTP Server"},
+    "CVE-2021-44228": {"name": "Apache Log4j2 Remote Code Execution (Log4Shell)", "vendor": "Apache", "product": "Log4j2"},
+    "CVE-2022-22965": {"name": "VMware Spring Framework Remote Code Execution (Spring4Shell)", "vendor": "VMware", "product": "Spring Framework"},
+    "CVE-2023-4966": {"name": "Citrix NetScaler ADC and Gateway Information Disclosure (Citrix Bleed)", "vendor": "Citrix", "product": "NetScaler ADC and Gateway"},
+    "CVE-2023-34362": {"name": "Progress MOVEit Transfer SQL Injection", "vendor": "Progress", "product": "MOVEit Transfer"},
+    "CVE-2024-3400": {"name": "Palo Alto Networks PAN-OS Command Injection", "vendor": "Palo Alto Networks", "product": "PAN-OS"}
+  }
+}

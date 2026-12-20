@@ -8,6 +8,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from .schema import SecurityReport, SEVERITY_ORDER
 from .charts import render_severity_chart, render_framework_chart
 from ..structured import is_valid_mermaid
+from . import intel_text
 
 SEVERITY_COLORS = {
     "Critical": RGBColor(0x8B, 0x00, 0x00),
@@ -130,9 +131,16 @@ def render_docx(report: SecurityReport, output_path: str) -> str:
     for rec in report.recommendations_summary:
         doc.add_paragraph(rec, style="List Bullet")
 
+    next_section = 7
+    if intel_text.has_content(report.threat_intel):
+        doc.add_heading(f"{next_section}. {intel_text.TITLE}", level=1)
+        for line in intel_text.lines(report.threat_intel):
+            doc.add_paragraph(line, style="List Bullet")
+        next_section += 1
+
     if report.diagram and is_valid_mermaid(report.diagram):
         doc.add_page_break()
-        doc.add_heading("7. Architecture Diagram (Mermaid source)", level=1)
+        doc.add_heading(f"{next_section}. Architecture Diagram (Mermaid source)", level=1)
         for line in report.diagram.splitlines():
             p = doc.add_paragraph(line)
             p.style = "No Spacing"

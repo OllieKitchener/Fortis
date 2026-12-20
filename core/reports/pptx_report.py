@@ -10,6 +10,7 @@ from pptx.enum.text import PP_ALIGN
 from .schema import SecurityReport, SEVERITY_ORDER
 from .charts import render_severity_chart
 from ..structured import is_valid_mermaid
+from . import intel_text
 
 SEVERITY_COLORS = {
     "Critical": RGBColor(0x8B, 0x00, 0x00),
@@ -205,6 +206,12 @@ def render_pptx(report: SecurityReport, output_path: str) -> str:
                 row.cells[3].text = fw_text
 
         _add_bullet_slide(prs, "Recommendations", report.recommendations_summary)
+
+        if intel_text.has_content(report.threat_intel):
+            ti_lines = intel_text.lines(report.threat_intel)
+            if len(ti_lines) > 8:
+                ti_lines = ti_lines[:7] + [f"... and {len(ti_lines) - 7} more (see the full report)"]
+            _add_bullet_slide(prs, intel_text.TITLE, ti_lines)
 
         if report.diagram and is_valid_mermaid(report.diagram):
             slide = prs.slides.add_slide(prs.slide_layouts[1])

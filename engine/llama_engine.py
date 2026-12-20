@@ -47,11 +47,11 @@ def current_model_path() -> Optional[str]:
         return env
     try:
         from engine.model_manager import current_selection
-        sel = current_selection()
-        if sel:
-            return sel
+        selected = current_selection()
+        if selected and os.path.isfile(selected):
+            return selected
     except Exception:
-        pass
+        logger.debug("Could not read persisted model selection", exc_info=True)
     try:
         ggufs = [
             f for f in os.listdir(settings.models_dir) if f.lower().endswith(".gguf")

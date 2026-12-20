@@ -112,10 +112,11 @@ def test_repair_drops_the_unfinished_tail():
     assert data["title"] == "T" and data["findings"] == [{"title": "A", "severity": "High"}]
 
 
-def test_repair_handles_cut_inside_a_string_and_fences():
-    cut = '```json\n{"summary": "The firewall allows any to any and the admin accounts lack'
-    data = analysis._repair_truncated_json(cut)
-    assert data is not None and "summary" not in data or data["summary"].startswith("The firewall")
+def test_repair_strips_fences_and_drops_an_unfinished_value():
+    fenced = '```json\n{"title": "T", "summary": "The firewall allows any to any and the admin accounts lack'
+    assert analysis._repair_truncated_json(fenced) == {"title": "T", "_recovered": True}
+    # nothing complete to keep -> nothing recovered
+    assert analysis._repair_truncated_json('{"summary": "unfinished') is None
 
 
 def test_repair_gives_up_on_non_json():
@@ -128,7 +129,7 @@ def test_truncated_report_is_recovered_not_reported_as_malformed(monkeypatch):
         raise GenerationTruncated('{"findings": [{"title": "A"}, {"title": "B", "se', 3072)
     monkeypatch.setattr(analysis, "chat", cut_off)
     data = asyncio.run(analysis._call_json("sys", "user"))
-    assert data == {"findings": [{"title": "A"}]}
+    assert data == {"findings": [{"title": "A"}], "_recovered": True}
 
 
 def test_unrecoverable_truncation_retries_with_a_bigger_budget_then_explains(monkeypatch):
@@ -180,3 +181,80 @@ def test_requested_reply_never_exceeds_the_window(monkeypatch):
         assert seen["max_tokens"] + 15000 // 3 + 64 <= 8192
     finally:
         le._STATE.clear(); le._STATE.update(saved)
+
+
+# ---------- regressions from a real log: 57 findings, cut off, required fields never written ----------
+
+from core.reports.schema import SecurityReport
+
+
+def _finding(i, sev="Medium", complete=True):
+    f = {"title": f"Issue {i}", "severity": sev, "description": "d", "evidence": "e",
+         "source_file": None, "framework": None, "control_id": None}
+    if complete:
+        f["remediation"] = f"Fix issue {i}. Then verify."
+    return f
+
+
+def test_cut_off_report_is_completed_and_validates():
+    # the model wrote the findings array but ran out of tokens before the summary fields
+    findings = [_finding(i, "High" if i < 3 else "Low") for i in range(56)] + [_finding(56, complete=False)]
+    head = '{"title": "T", "client_context": "c", "scope": "s", "executive_summary": "Summary.", "findings": '
+    cut = head + json.dumps(findings)[:-1] + ', {"title": "Possible data'   # mid-finding
+    data = analysis._repair_truncated_json(cut)
+    assert data is not None
+    report = analysis._validate_report(data)
+    assert isinstance(report, SecurityReport)
+    assert len(report.findings) == 56                    # the unfinished one is discarded
+    assert report.overall_risk_rating == "High"          # derived from the findings
+    assert report.recommendations_summary and report.recommendations_summary[0].startswith("Issue 0")
+    assert "cut off" in report.executive_summary         # honest about being incomplete
+
+
+def test_repair_never_keeps_a_half_written_finding():
+    cut = '{"findings": [{"title": "A", "severity": "High", "description": "d"}, {"title": "B", "severity": "Hi'
+    data = analysis._repair_truncated_json(cut)
+    assert [f["title"] for f in data["findings"]] == ["A"]
+
+
+def test_summary_fields_come_before_findings_in_every_prompt():
+    for prompt in (analysis.FLAT_SYSTEM_PROMPT, analysis.REDUCE_SYSTEM_PROMPT):
+        assert prompt.index('"overall_risk_rating"') < prompt.index('"findings"')
+        assert prompt.index('"recommendations_summary"') < prompt.index('"findings"')
+        assert "at most 15" in prompt
+    assert "at most 5 findings" in analysis.MAP_SYSTEM_PROMPT
+
+
+def test_candidate_findings_are_deduplicated_and_capped():
+    dupes = [{"title": "Open SSH port!", "severity": "Low"}, {"title": "open ssh port", "severity": "High"}]
+    assert [f["severity"] for f in analysis._dedupe_findings(dupes)] == ["High"]
+    many = [{"title": f"t{i}", "severity": "Low", "description": "d"} for i in range(100)]
+    assert len(json.loads(analysis._fit_findings(many, 10 ** 6))) == analysis.MAX_CANDIDATE_FINDINGS
+
+
+# ---------- "report of this conversation" must use the conversation, even if documents exist ----------
+
+def test_conversation_intent_detection():
+    assert analysis.wants_conversation_report("can you make a report of this conversation?")
+    assert analysis.wants_conversation_report("give a report of our chat")
+    assert not analysis.wants_conversation_report("generate a pdf report")
+
+
+def test_conversation_request_ignores_uploaded_documents(monkeypatch):
+    monkeypatch.setattr(analysis.vectorstore, "list_engagement_files", lambda eid: ["big.txt"])
+    monkeypatch.setattr(analysis, "_conversation_chunks", lambda eid: ["Client: no MFA on admin accounts"])
+    assert analysis._list_sources("e", conversation_only=True) == [analysis.CONVERSATION_SOURCE]
+    assert analysis._list_sources("e") == ["big.txt"]
+
+
+def test_transcript_skips_errors_and_report_requests(monkeypatch):
+    msgs = [
+        {"role": "user", "content": "We have no MFA on admin accounts."},
+        {"role": "assistant", "content": "That is a critical risk."},
+        {"role": "user", "content": "can you make a report of this conversation?"},
+        {"role": "assistant", "content": '⚠️ {"detail":"Analysis model returned malformed output. Try again."}'},
+    ]
+    monkeypatch.setattr(analysis.store, "get_chat_history", lambda eid: msgs)
+    text = " ".join(analysis._conversation_chunks("e"))
+    assert "no MFA" in text and "critical risk" in text
+    assert "malformed" not in text and "make a report" not in text

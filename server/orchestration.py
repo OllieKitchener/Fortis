@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 from core import store, vectorstore, rag
 from core.config import settings
 from core.ingestion import extract_text, chunk_text_enriched
+from core.intel import enrich as intel_enrich
 from core.report_intent import (
     detect_report_request,
     format_report_reply,
@@ -245,6 +246,14 @@ class Orchestrator:
         fmt = detect_report_request(user_text)
         if fmt:
             return {"kind": "report", "text": self.generate_report(engagement_id, fmt, user_text)}
+
+        intel_kind = intel_enrich.detect_intel_request(user_text) if settings.intel_enabled else None
+        if intel_kind:
+            return {
+                "kind": "chat",
+                "text": intel_enrich.answer_intel_request(engagement_id, user_text, intel_kind),
+                "upload_note": upload_note,
+            }
 
         intent = detect_structured_output_request(user_text)
         if intent:

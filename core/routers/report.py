@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import os
 
 from fastapi import APIRouter, HTTPException
@@ -8,10 +10,12 @@ from .. import report_intent
 from ..config import settings
 from .. import store
 from ..analysis import generate_security_report
+from ..intel import enrich as intel_enrich
 from ..reports.docx_report import render_docx
 from ..reports.pptx_report import render_pptx
 from ..reports.pdf_report import render_pdf
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/report", tags=["report"])
 
 _RENDERERS = {
@@ -70,6 +74,12 @@ async def generate_report_result(
     try:
         report_intent.enforce_stub_gate(allow_stub)
         report = await generate_security_report(engagement_id, focus_text)
+        try:  # deterministic threat-intel section; must never break a report
+            report.threat_intel = await asyncio.to_thread(
+                intel_enrich.build_report_section, engagement_id, " ".join(
+                    f"{f.title} {f.description} {f.evidence}" for f in report.findings))
+        except Exception:
+            logger.exception("threat-intel section failed; continuing without it")
         filename = report_intent.render_to_report_dir(report, fmt, engagement_id)
     except ValueError as e:
         message = str(e)

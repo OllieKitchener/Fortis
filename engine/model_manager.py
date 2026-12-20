@@ -24,6 +24,7 @@ import logging
 import os
 import threading
 from typing import Callable, Dict, List, Optional
+import tempfile
 
 from core.config import settings
 
@@ -153,8 +154,21 @@ def current_tier() -> Optional[str]:
 
 
 def set_selection(path: str) -> None:
-    with open(_STATE_FILE, "w") as f:
-        json.dump({"path": os.path.abspath(path)}, f)
+    os.makedirs(settings.models_dir, exist_ok=True)
+    target = os.path.abspath(path)
+    fd, tmp_path = tempfile.mkstemp(dir=settings.models_dir, prefix=".active_model_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"path": target}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, _STATE_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def list_local_models() -> list:

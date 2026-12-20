@@ -3,6 +3,7 @@ from typing import List, Dict
 from .config import settings
 from . import vectorstore
 from .prompt_budget import fit_prompt
+from .intel import enrich as intel_enrich
 
 SYSTEM_PERSONA = """You are Fortis, a senior cybersecurity consultant AI. You help clients \
 with security work: reviewing documents, configurations, code, and logs; explaining \
@@ -106,10 +107,20 @@ def build_chat_messages(
     if role in ROLE_PRESETS:
         system_content = SYSTEM_PERSONA + "\n\n" + ROLE_PRESETS[role]
 
+    # Authoritative CVE/IOC facts (CISA KEV etc.) for anything named in the
+    # question go FIRST in the context, so trimming never drops them and the
+    # model does not have to recall exploitation status from memory.
+    intel = intel_enrich.grounding_for_text(
+        user_message + ("\n" + retrieval_query if retrieval_query and retrieval_query != user_message else "")
+    )
+    if intel:
+        context = f"{intel}\n\n{context}"
+
     question_block = (
         f"\n\n=== Client question ===\n{user_message}\n\n"
         "Answer as the consultant, using the framework references above "
         "and your own cybersecurity knowledge."
+        + (intel_enrich.GROUNDING_RULE if intel else "")
     )
     # Keep prompt + reply inside the model's context window (see prompt_budget).
     history, context = fit_prompt(system_content, history, context, question_block, settings.n_ctx)

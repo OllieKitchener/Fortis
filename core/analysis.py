@@ -58,6 +58,8 @@ Respond with a single JSON object matching exactly this shape:
   "client_context": string,
   "scope": string,
   "executive_summary": string,
+  "overall_risk_rating": "Critical" | "High" | "Medium" | "Low" | "Informational",
+  "recommendations_summary": [string],
   "findings": [
     {
       "title": string,
@@ -70,12 +72,13 @@ Respond with a single JSON object matching exactly this shape:
       "remediation": string
     }
   ],
-  "overall_risk_rating": "Critical" | "High" | "Medium" | "Low" | "Informational",
-  "recommendations_summary": [string],
   "diagram": string or null
 }
 
 Rules:
+- Output the fields in exactly the order shown. List findings from most to least severe and \
+return at most 15 (merge or drop minor ones). Keep description, evidence and remediation to \
+1-2 sentences each, so the JSON always completes.
 - Base every finding strictly on the retrieved excerpts provided. Do not fabricate findings \
 not supported by the evidence.
 - If the material is entirely benign, it is valid to return zero findings and note that \
@@ -108,6 +111,8 @@ Respond with a single JSON object matching exactly this shape:
 }
 
 Rules:
+- Return at most 5 findings for this batch, most severe first. Keep description and evidence \
+to 1-2 sentences each.
 - Base findings strictly on the excerpts in this batch. Do not fabricate.
 - key_points: 1-3 short bullet-style strings capturing what this batch covers, for use in \
 a later per-file summary.
@@ -128,6 +133,8 @@ Respond with a single JSON object matching exactly this shape:
   "client_context": string,
   "scope": string,
   "executive_summary": string,
+  "overall_risk_rating": "Critical" | "High" | "Medium" | "Low" | "Informational",
+  "recommendations_summary": [string],
   "findings": [
     {
       "title": string,
@@ -140,12 +147,13 @@ Respond with a single JSON object matching exactly this shape:
       "remediation": string
     }
   ],
-  "overall_risk_rating": "Critical" | "High" | "Medium" | "Low" | "Informational",
-  "recommendations_summary": [string],
   "diagram": string or null
 }
 
 Rules:
+- Output the fields in exactly the order shown. List findings from most to least severe and \
+return at most 15 (merge or drop minor ones). Keep description, evidence and remediation to \
+1-2 sentences each, so the JSON always completes.
 - Every finding in your output must be traceable to at least one candidate finding you were given.
 - Merge candidate findings that describe the same underlying issue (even across files) into \
 one finding rather than repeating it.
@@ -196,9 +204,27 @@ def _truncate(text: str, max_chars: int) -> str:
     return text[: max(0, max_chars - len(_TRUNC_NOTE))].rstrip() + _TRUNC_NOTE
 
 
-def _fit_findings(findings: List[Dict], max_chars: int) -> str:
-    """Most severe findings first, as many as fit."""
-    ordered = sorted(findings, key=lambda f: _SEVERITY_RANK.get(str(f.get("severity", "")).lower(), 5))
+MAX_CANDIDATE_FINDINGS = 40
+
+
+def _dedupe_findings(findings: List[Dict]) -> List[Dict]:
+    """One candidate per normalised title, keeping the most severe."""
+    import re
+    best: Dict[str, Dict] = {}
+    for f in findings:
+        key = re.sub(r"[^a-z0-9]+", " ", str(f.get("title", "")).lower()).strip()
+        if not key:
+            continue
+        rank = _SEVERITY_RANK.get(str(f.get("severity", "")).lower(), 5)
+        if key not in best or rank < _SEVERITY_RANK.get(str(best[key].get("severity", "")).lower(), 5):
+            best[key] = f
+    return list(best.values())
+
+
+def _fit_findings(findings: List[Dict], max_chars: int, max_items: int = MAX_CANDIDATE_FINDINGS) -> str:
+    """Most severe findings first, as many as fit (and no more than max_items)."""
+    ordered = sorted(_dedupe_findings(findings), key=lambda f: _SEVERITY_RANK.get(str(f.get("severity", "")).lower(), 5))
+    ordered = ordered[:max_items]
     kept: List[Dict] = []
     used = 2
     for f in ordered:
@@ -210,6 +236,15 @@ def _fit_findings(findings: List[Dict], max_chars: int) -> str:
     return json.dumps(kept)
 
 
+import re as _re
+_CONVERSATION_RE = _re.compile(r"\b(conversation|chat|discussion|this thread|our talk)\b", _re.I)
+
+
+def wants_conversation_report(focus_instructions: str) -> bool:
+    """True for requests like 'make a report of this conversation'."""
+    return bool(_CONVERSATION_RE.search(focus_instructions or ""))
+
+
 def _conversation_chunks(engagement_id: str) -> List[str]:
     """The persisted chat as a pseudo-document, so Fortis can report on a
     conversation when no files have been uploaded."""
@@ -217,16 +252,22 @@ def _conversation_chunks(engagement_id: str) -> List[str]:
         history = store.get_chat_history(engagement_id)
     except KeyError:
         return []
-    lines = [
-        f"{'Client' if m['role'] == 'user' else 'Fortis'}: {m['content']}"
-        for m in history
-        if (m.get("content") or "").strip()
-    ]
+    from .report_intent import detect_report_request
+    lines = []
+    for m in history:
+        text = (m.get("content") or "").strip()
+        if not text or text.startswith("⚠️"):
+            continue  # error replies are not part of the discussion
+        if m["role"] == "user" and detect_report_request(text):
+            continue  # nor are the report requests themselves
+        lines.append(f"{'Client' if m['role'] == 'user' else 'Fortis'}: {text}")
     text = "\n\n".join(lines)
     return chunk_text(text) if text.strip() else []
 
 
-def _list_sources(engagement_id: str) -> List[str]:
+def _list_sources(engagement_id: str, conversation_only: bool = False) -> List[str]:
+    if conversation_only and _conversation_chunks(engagement_id):
+        return [CONVERSATION_SOURCE]
     files = vectorstore.list_engagement_files(engagement_id)
     if files:
         return files
@@ -241,6 +282,8 @@ def _get_chunks(engagement_id: str, filename: str) -> List[str]:
 
 def _validate_report(data: Dict) -> SecurityReport:
     try:
+        if data.pop("_recovered", False):
+            data = _complete_recovered(data)
         return SecurityReport.model_validate(data)
     except ValueError as e:  # pydantic.ValidationError is a ValueError
         logger.error("Report JSON failed schema validation: %s", e)
@@ -332,7 +375,7 @@ def _repair_truncated_json(text: str) -> Optional[Dict]:
     # Cut only where a value is complete and nesting is shallow (top-level
     # members, or whole elements of a top-level array). Cutting inside a
     # nested object would keep a half-finished finding that fails validation.
-    cuts = [len(text)]
+    cuts = []
     stack, in_str, esc = [], False, False
     for i, ch in enumerate(text):
         if in_str:
@@ -365,8 +408,55 @@ def _repair_truncated_json(text: str) -> Optional[Dict]:
         except json.JSONDecodeError:
             continue
         if isinstance(data, dict) and data:
+            data["_recovered"] = True
             return data
     return None
+
+
+def _first_sentence(text: str, limit: int = 160) -> str:
+    text = " ".join(str(text or "").split())
+    for end in (". ", "; "):
+        i = text.find(end)
+        if 0 < i < limit:
+            return text[: i + 1]
+    return text[:limit].rstrip()
+
+
+def _complete_recovered(data: Dict) -> Dict:
+    """Make a report that was cut off mid-generation usable: keep only findings
+    that are complete, then derive the summary fields the model never reached.
+    The executive summary says plainly that the list may be incomplete."""
+    from .reports.schema import Finding
+    good: List[Dict] = []
+    dropped = 0
+    for f in data.get("findings") or []:
+        try:
+            Finding.model_validate(f)
+            good.append(f)
+        except ValueError:
+            dropped += 1
+    data["findings"] = good
+    counts: Dict[str, int] = {}
+    for f in good:
+        counts[f["severity"]] = counts.get(f["severity"], 0) + 1
+    order = ["Critical", "High", "Medium", "Low", "Informational"]
+    if data.get("overall_risk_rating") not in order:
+        data["overall_risk_rating"] = next((s for s in order if counts.get(s)), "Informational")
+    if not data.get("recommendations_summary"):
+        top = sorted(good, key=lambda f: order.index(f["severity"]))[:5]
+        data["recommendations_summary"] = [
+            f"{f['title']}: {_first_sentence(f['remediation'])}" for f in top
+        ] or ["No actionable recommendations were completed before the model's output ended."]
+    data.setdefault("title", "Security Assessment")
+    data.setdefault("client_context", "Material reviewed for this engagement (report recovered after the model's output was cut off).")
+    data.setdefault("scope", "The uploaded material or conversation for this engagement.")
+    note = (
+        f" Note: the model's output was cut off while writing this report, so it lists "
+        f"{len(good)} complete finding(s) and lower-priority items may be missing"
+        f"{f' ({dropped} unfinished item(s) were discarded)' if dropped else ''}."
+    )
+    data["executive_summary"] = (data.get("executive_summary") or "Summary of the findings below.").rstrip() + note
+    return data
 
 
 async def _call_json(system_prompt: str, user_content: str) -> Dict:
@@ -437,7 +527,7 @@ def _parse_json_response(text: str) -> Dict:
 # ---- Flat path (small engagements) --------------------------------------
 
 async def _generate_flat(engagement_id: str, focus_instructions: str) -> SecurityReport:
-    filenames = _list_sources(engagement_id)
+    filenames = _list_sources(engagement_id, wants_conversation_report(focus_instructions))
     parts = ["=== Uploaded document excerpts ==="]
     for filename in filenames:
         for i, chunk in enumerate(_get_chunks(engagement_id, filename)):
@@ -496,7 +586,7 @@ async def _map_document(filename: str, batches: List[List[str]]) -> Tuple[List[D
 
 
 async def _generate_map_reduce(engagement_id: str, focus_instructions: str) -> SecurityReport:
-    filenames = _list_sources(engagement_id)
+    filenames = _list_sources(engagement_id, wants_conversation_report(focus_instructions))
     batch_tokens = _fit_batch_tokens(_effective_batch_tokens(), MAP_SYSTEM_PROMPT)
     plan = _plan_map_batches(engagement_id, filenames, batch_tokens)
 
@@ -551,7 +641,7 @@ async def generate_security_report(engagement_id: str, focus_instructions: str =
 
 
 async def _generate_security_report_inner(engagement_id: str, focus_instructions: str = "") -> SecurityReport:
-    filenames = _list_sources(engagement_id)
+    filenames = _list_sources(engagement_id, wants_conversation_report(focus_instructions))
     if not filenames:
         raise ValueError(
             "No documents have been uploaded for this engagement yet. "

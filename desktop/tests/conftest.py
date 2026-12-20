@@ -37,3 +37,17 @@ os.environ["RAG_LEVEL"] = "standard"
 os.environ["RERANK_BACKEND"] = "none"
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolated_intel(monkeypatch, tmp_path):
+    """Threat-intel tests (and every other test) must never touch the network
+    or the real data directory: no downloads, a private cache dir, clean state."""
+    from core.config import settings
+    from core.intel import kev
+    monkeypatch.setattr(settings, "intel_dir", str(tmp_path / "intel"))
+    monkeypatch.setattr(settings, "intel_online", False)
+    monkeypatch.setattr(settings, "nvd_lookup", False)
+    monkeypatch.setattr(settings, "intel_enabled", True)
+    kev._state.update(catalogue=None, last_fail=0.0)
+    yield

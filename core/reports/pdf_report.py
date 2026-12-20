@@ -14,6 +14,8 @@ from reportlab.lib.enums import TA_LEFT
 from .schema import SecurityReport, SEVERITY_ORDER
 from .charts import render_severity_chart, render_framework_chart
 from ..structured import is_valid_mermaid
+from . import intel_text
+from xml.sax.saxutils import escape as _xml
 
 SEVERITY_COLORS = {
     "Critical": colors.HexColor("#8B0000"),
@@ -163,9 +165,16 @@ def render_pdf(report: SecurityReport, output_path: str) -> str:
         if items:
             story.append(ListFlowable(items, bulletType="bullet"))
 
+        next_section = 7
+        if intel_text.has_content(report.threat_intel):
+            story.append(Paragraph(f"{next_section}. {intel_text.TITLE}", ss["Heading1"]))
+            ti_items = [ListItem(Paragraph(_xml(line), ss["BodyText"])) for line in intel_text.lines(report.threat_intel)]
+            story.append(ListFlowable(ti_items, bulletType="bullet"))
+            next_section += 1
+
         if report.diagram and is_valid_mermaid(report.diagram):
             story.append(PageBreak())
-            story.append(Paragraph("7. Architecture Diagram (Mermaid source)", ss["Heading1"]))
+            story.append(Paragraph(f"{next_section}. Architecture Diagram (Mermaid source)", ss["Heading1"]))
             diagram_text = "<br/>".join(report.diagram.splitlines())
             story.append(Paragraph(f'<pre fontName="Courier" fontSize="9">{diagram_text}</pre>', ss["Mono"]))
 

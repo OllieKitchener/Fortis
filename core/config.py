@@ -84,6 +84,19 @@ class Settings:
     # Vulkan (AMD/Intel) only: index of the GPU to use, as listed by
     # `vulkaninfo --summary`. Empty = let llama.cpp choose (discrete first).
     vk_device: str = os.getenv("FORTIS_VK_DEVICE", "")
+    # Threat-intelligence enrichment (core/intel). KEV is a public catalogue
+    # downloaded without sending any user data; NVD lookups send CVE IDs to
+    # nvd.nist.gov, so they are off by default (Fortis is local-first).
+    intel_enabled: bool = os.getenv("FORTIS_INTEL_ENABLED", "1") == "1"
+    intel_online: bool = os.getenv("FORTIS_INTEL_ONLINE", "1") == "1"
+    kev_url: str = os.getenv(
+        "FORTIS_KEV_URL",
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+    )
+    kev_ttl_hours: int = _env_int("FORTIS_KEV_TTL_HOURS", "24")
+    nvd_lookup: bool = os.getenv("FORTIS_NVD_LOOKUP", "0") == "1"
+    nvd_api_key: str = os.getenv("NVD_API_KEY", "")
+    intel_dir: str = os.path.join(DATA_DIR, "intel")
     # How much VRAM Fortis may plan around when it sizes the context window.
     # 0 = auto (use the free VRAM). With a GPU build, a bigger budget means a
     # bigger context window, which means room for longer reports.
@@ -154,6 +167,6 @@ def _normalize_rag_level(value: str) -> str:
 settings = Settings()
 settings.rag_level = _normalize_rag_level(settings.rag_level)
 
-for d in (settings.chroma_persist_dir, settings.upload_dir, settings.report_dir, settings.models_dir):
+for d in (settings.chroma_persist_dir, settings.upload_dir, settings.report_dir, settings.models_dir, settings.intel_dir):
     os.makedirs(d, exist_ok=True)
 os.makedirs(os.path.dirname(settings.db_path), exist_ok=True)

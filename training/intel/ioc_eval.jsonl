@@ -1,0 +1,40 @@
+{"id": "plain-alert", "text": "Outbound connection from 10.1.2.3 to 203.0.113.50 on port 443 flagged by the firewall.", "expected": {"ipv4": ["10.1.2.3", "203.0.113.50"]}, "tags": ["ip"]}
+{"id": "defanged-phish", "text": "Victim clicked hxxps://login-update[.]example[.]org/verify?id=7 sent from billing[@]fake-pay[.]xyz", "expected": {"url": ["https://login-update.example.org/verify?id=7"], "domain": ["login-update.example.org", "fake-pay.xyz"], "email": ["billing@fake-pay.xyz"]}, "tags": ["defanged", "url", "email"]}
+{"id": "hash-set", "text": "Sample hashes: sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 sha1 da39a3ee5e6b4b0d3255bfef95601890afd80709 md5 d41d8cd98f00b204e9800998ecf8427e", "expected": {"sha256": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"], "sha1": ["da39a3ee5e6b4b0d3255bfef95601890afd80709"], "md5": ["d41d8cd98f00b204e9800998ecf8427e"]}, "tags": ["hash"]}
+{"id": "trap-filenames", "text": "Modified config.py, deploy.sh, README.md, parser.pl, lib.rs, build.cc and notes.txt in the last commit.", "expected": {}, "tags": ["trap", "filename"]}
+{"id": "trap-versions", "text": "Upgrade from 1.2.3.4.5 to v2.0.0.1; build id 10.20.30.40.50 failed.", "expected": {}, "tags": ["trap", "version"]}
+{"id": "trap-mac-time", "text": "Seen device 00:1a:2b:3c:4d:5e at 14:05:33 on the switch.", "expected": {}, "tags": ["trap"]}
+{"id": "ipv6", "text": "Connection from 2001:db8:85a3::8a2e:370:7334 and from ::1 observed.", "expected": {"ipv6": ["2001:db8:85a3::8a2e:370:7334", "::1"]}, "tags": ["ip"]}
+{"id": "cves", "text": "Exploited via CVE-2021-44228 (Log4Shell) and cve-2017-0144; also CVE-2023-34362.", "expected": {"cve": ["CVE-2021-44228", "CVE-2017-0144", "CVE-2023-34362"]}, "tags": ["cve"]}
+{"id": "lateral-private", "text": "Lateral movement 192.168.1.10 -> 172.16.5.4 -> 10.0.0.2 over SMB.", "expected": {"ipv4": ["192.168.1.10", "172.16.5.4", "10.0.0.2"]}, "tags": ["ip"]}
+{"id": "url-with-ip", "text": "Payload fetched from http://198.51.100.23:8080/payload.bin by the dropper.", "expected": {"url": ["http://198.51.100.23:8080/payload.bin"], "ipv4": ["198.51.100.23"]}, "tags": ["url", "ip"]}
+{"id": "emails", "text": "Contact soc@corp-example.com or abuse@registrar.net for escalation.", "expected": {"email": ["soc@corp-example.com", "abuse@registrar.net"], "domain": ["corp-example.com", "registrar.net"]}, "tags": ["email"]}
+{"id": "trap-code-identifiers", "text": "import os.path; requests.get(url); data.json; Node.js is used, e.g. foo.", "expected": {}, "tags": ["trap", "code"]}
+{"id": "defanged-domains", "text": "C2 beacons to update-check[.]top and cdn[.]malware-host[.]ru every 60s.", "expected": {"domain": ["update-check.top", "cdn.malware-host.ru"]}, "tags": ["defanged", "domain"]}
+{"id": "duplicates", "text": "203.0.113.9 appeared in the proxy log; again 203.0.113.9; and 203.0.113.9 once more.", "expected": {"ipv4": ["203.0.113.9"]}, "tags": ["dedupe"]}
+{"id": "trailing-punctuation", "text": "See (203.0.113.9), http://bad.example.com/path.", "expected": {"ipv4": ["203.0.113.9"], "url": ["http://bad.example.com/path"], "domain": ["bad.example.com"]}, "tags": ["punctuation"]}
+{"id": "trap-numeric-and-hexword", "text": "Order 12345678901234567890123456789012 and token deadbeefdeadbeefdeadbeefdeadbeef.", "expected": {}, "tags": ["trap", "hash"]}
+{"id": "uppercase-hash", "text": "MD5: D41D8CD98F00B204E9800998ECF8427E was flagged.", "expected": {"md5": ["d41d8cd98f00b204e9800998ecf8427e"]}, "tags": ["hash"]}
+{"id": "phish-headers", "text": "From: ceo@company-update.info Reply-To: ceo.company@gmail.com", "expected": {"email": ["ceo@company-update.info", "ceo.company@gmail.com"], "domain": ["company-update.info", "gmail.com"]}, "tags": ["email"]}
+{"id": "multi-label-domains", "text": "Resolved www.google.com and sub.domain.co.uk during testing.", "expected": {"domain": ["www.google.com", "sub.domain.co.uk"]}, "tags": ["domain"]}
+{"id": "trap-sentence-join", "text": "The end of the line.Next sentence starts here.", "expected": {}, "tags": ["trap"]}
+{"id": "defanged-ip", "text": "Scanner at 198[.]51[.]100[.]44 probed port 22.", "expected": {"ipv4": ["198.51.100.44"]}, "tags": ["defanged", "ip"]}
+{"id": "trap-invalid-octets", "text": "Values 999.999.999.999 and 256.1.1.1 are not addresses.", "expected": {}, "tags": ["trap", "ip"]}
+{"id": "trap-windows-path", "text": "Dropped C:\\Windows\\System32\\drivers\\etc\\hosts on disk.", "expected": {}, "tags": ["trap"]}
+{"id": "sha1-delimited", "text": "hash=da39a3ee5e6b4b0d3255bfef95601890afd80709;", "expected": {"sha1": ["da39a3ee5e6b4b0d3255bfef95601890afd80709"]}, "tags": ["hash"]}
+{"id": "cve-formats", "text": "Tracked CVE-2021-4422 but CVE-21-1234 is malformed.", "expected": {"cve": ["CVE-2021-4422"]}, "tags": ["cve", "trap"]}
+{"id": "defanged-email-words", "text": "Reply to admin(at)evil-mail(dot)com immediately.", "expected": {"email": ["admin@evil-mail.com"], "domain": ["evil-mail.com"]}, "tags": ["defanged", "email"]}
+{"id": "firewall-log", "text": "Dec 18 12:00:01 fw01 DROP src=203.0.113.200 dst=10.9.9.9 proto=TCP dpt=22", "expected": {"ipv4": ["203.0.113.200", "10.9.9.9"]}, "tags": ["ip", "log"]}
+{"id": "incident-note", "text": "IR note: user opened invoice.zip from hxxp://pay-portal[.]click/inv; beacon to 203.0.113.77:443; dropper sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08; lateral from 10.4.4.4; see CVE-2023-4966.", "expected": {"url": ["http://pay-portal.click/inv"], "domain": ["pay-portal.click"], "ipv4": ["203.0.113.77", "10.4.4.4"], "sha256": ["9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"], "cve": ["CVE-2023-4966"]}, "tags": ["mixed"]}
+{"id": "trap-cpp-scope", "text": "Call std::vector and Foo::bar from the parser; see main.rs line 4.", "expected": {}, "tags": ["trap", "code"]}
+{"id": "trap-uuid", "text": "Session 123e4567-e89b-12d3-a456-426614174000 started at 09:15:00.", "expected": {}, "tags": ["trap"]}
+{"id": "example-domains", "text": "Docs use example.com and test.example.org as placeholders.", "expected": {"domain": ["example.com", "test.example.org"]}, "tags": ["domain"]}
+{"id": "uppercase-domain", "text": "Beacon to EVIL-CDN.COM observed in DNS logs.", "expected": {"domain": ["evil-cdn.com"]}, "tags": ["domain"]}
+{"id": "punycode-lookalike", "text": "Lookalike domain xn--pple-43d.com was registered yesterday.", "expected": {"domain": ["xn--pple-43d.com"]}, "tags": ["domain"]}
+{"id": "onion-address", "text": "Ransom note points to http://abcdefghij234567.onion/pay for payment.", "expected": {"url": ["http://abcdefghij234567.onion/pay"], "domain": ["abcdefghij234567.onion"]}, "tags": ["domain", "known-gap"]}
+{"id": "polish-tld", "text": "Phishing kit hosted on allegro-login.pl targets shoppers.", "expected": {"domain": ["allegro-login.pl"]}, "tags": ["domain", "known-gap"]}
+{"id": "spoken-defang", "text": "Callback to evil dot com seen from the workstation.", "expected": {"domain": ["evil.com"]}, "tags": ["defanged", "known-gap"]}
+{"id": "markdown-link", "text": "Download from [installer](http://x.example.net/a) before Friday.", "expected": {"url": ["http://x.example.net/a"], "domain": ["x.example.net"]}, "tags": ["url", "punctuation"]}
+{"id": "plus-address-email", "text": "Forward alerts to john+alerts@corp-mail.com please.", "expected": {"email": ["john+alerts@corp-mail.com"], "domain": ["corp-mail.com"]}, "tags": ["email"]}
+{"id": "ports", "text": "Listener on 203.0.113.8:4444 and admin console 10.0.0.9:22.", "expected": {"ipv4": ["203.0.113.8", "10.0.0.9"]}, "tags": ["ip"]}
+{"id": "polish-tld-in-url", "text": "Kit served from http://allegro-login.pl/x and mail ops@allegro-login.pl", "expected": {"url": ["http://allegro-login.pl/x"], "domain": ["allegro-login.pl"], "email": ["ops@allegro-login.pl"]}, "tags": ["domain", "url", "context"]}

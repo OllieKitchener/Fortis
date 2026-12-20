@@ -24,6 +24,25 @@ CODE_EXTENSIONS = {
 }
 
 
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".ico", ".heic", ".svgz"}
+BINARY_EXTENSIONS = IMAGE_EXTENSIONS | {
+    ".zip", ".7z", ".rar", ".gz", ".tar", ".exe", ".dll", ".bin", ".iso", ".dmg", ".msi",
+    ".mp3", ".mp4", ".wav", ".mov", ".avi", ".mkv", ".so", ".class", ".pyc", ".dat",
+}
+
+
+def _looks_binary(path: str, sample: int = 8192) -> bool:
+    """True when the start of the file is not text: NUL bytes or mostly control characters."""
+    with open(path, "rb") as f:
+        head = f.read(sample)
+    if not head:
+        return False
+    if b"\x00" in head:
+        return True
+    control = sum(1 for b in head if b < 9 or (13 < b < 32))
+    return control / len(head) > 0.10
+
+
 def extract_text(file_path: str) -> str:
     ext = os.path.splitext(file_path)[1].lower()
 
@@ -37,12 +56,19 @@ def extract_text(file_path: str) -> str:
         return _extract_xlsx(file_path)
     if ext == ".csv":
         return _extract_csv(file_path)
-    if ext in (".jsonl", ".ndjson"):
-        return _extract_jsonl(file_path)
     if ext in CODE_EXTENSIONS or ext in (".txt", ".md"):
         return _extract_plaintext(file_path)
 
-    # Fallback: try plaintext decode, otherwise refuse
+    if ext in BINARY_EXTENSIONS:
+        kind = "Images" if ext in IMAGE_EXTENSIONS else "Binary files"
+        raise ValueError(
+            f"{kind} ({ext}) can't be indexed: Fortis reads text, PDF, Office and code files "
+            "and has no OCR or vision model yet. Export the content as text or PDF and upload that."
+        )
+
+    # Fallback: only accept files that really are text
+    if _looks_binary(file_path):
+        raise ValueError(f"Unsupported or binary file type: {ext or '(no extension)'}")
     try:
         return _extract_plaintext(file_path)
     except UnicodeDecodeError:
@@ -64,71 +90,6 @@ def _extract_docx(path: str) -> str:
         for row in table.rows:
             parts.append(" | ".join(cell.text for cell in row.cells))
     return "\n".join(parts)
-def _extract_jsonl(path: str) -> str:
-    parts = []
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
-        for line_no, line in enumerate(f, start=1):
-            stripped = line.strip()
-            if not stripped:
-                continue
-            try:
-                record = json.loads(stripped)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"Invalid JSONL at {path}:{line_no}: {exc.msg}") from exc
-            if isinstance(record, dict):
-                parts.append(" | ".join(f"{k}: {v}" for k, v in record.items()))
-            else:
-                parts.append(str(record))
-    return "\n".join(parts)
-
-
-def load_dataset(file_path: str, max_rows: int | None = None) -> List[dict]:
-    """Read a structured dataset (.csv, .json, .jsonl, .ndjson) into a list of dicts."""
-    ext = os.path.splitext(file_path)[1].lower()
-    rows: List[dict] = []
-
-    if ext == ".csv":
-        with open(file_path, newline="", encoding="utf-8", errors="replace") as f:
-            for row in csv.DictReader(f):
-                rows.append(dict(row))
-                if max_rows is not None and len(rows) >= max_rows:
-                    break
-        return rows
-
-    if ext in (".jsonl", ".ndjson"):
-        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-            for line_no, line in enumerate(f, start=1):
-                stripped = line.strip()
-                if not stripped:
-                    continue
-                try:
-                    obj = json.loads(stripped)
-                except json.JSONDecodeError as exc:
-                    raise ValueError(f"Invalid JSONL at {file_path}:{line_no}: {exc.msg}") from exc
-                rows.append(obj if isinstance(obj, dict) else {"value": obj})
-                if max_rows is not None and len(rows) >= max_rows:
-                    break
-        return rows
-
-    if ext == ".json":
-        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-            data = json.load(f)
-        if isinstance(data, list):
-            items = data
-        elif isinstance(data, dict):
-            for key in ("items", "data", "rows", "records"):
-                if isinstance(data.get(key), list):
-                    items = data[key]
-                    break
-            else:
-                items = [data]
-        else:
-            items = [{"value": data}]
-        for obj in items[:max_rows]:
-            rows.append(obj if isinstance(obj, dict) else {"value": obj})
-        return rows
-
-    raise ValueError(f"Unsupported dataset format: {ext}")
 
 
 def _extract_pptx(path: str) -> str:

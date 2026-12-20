@@ -75,6 +75,10 @@ async def generate_report_result(
         message = str(e)
         is_gate = "allow_stub" in message
         return {"error": message, "status": 409 if is_gate else 400, "stub_gate": is_gate}
+    except RuntimeError as e:
+        # engine problems (context too small, model busy, reasoning ate the
+        # token budget): show the real reason instead of a bare 500
+        return {"error": str(e), "status": 503}
     return {
         "download_url": f"/report/download/{filename}",
         "filename": filename,

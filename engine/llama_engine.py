@@ -34,7 +34,7 @@ _STATE: dict = {
     "offload_level": None,
 }
 
-_STOP_TOKENS = ["<|im_end|>", "</think>"]
+_STOP_TOKENS = ["<|im_end|>"]  # NOT </think>: that would end reasoning models before the answer
 
 
 def current_model_path() -> Optional[str]:
@@ -91,10 +91,12 @@ def _backend_wheel() -> str:
         return "none"
     try:
         from engine.hardware import cuda_marker_exists, llama_gpu_backend
+        backend = llama_gpu_backend()
+        if backend in ("vulkan", "hip"):
+            return backend  # real capability beats a stale CUDA marker file
         if cuda_marker_exists():
             return "cuda"
-        backend = llama_gpu_backend()
-        return backend if backend in ("vulkan", "hip", "cuda") else "cpu"
+        return "cuda" if backend == "cuda" else "cpu"
     except Exception:
         return "cpu"
 
@@ -267,6 +269,7 @@ def _load_sync() -> None:
             )
         except Exception:
             pass
+        _STATE["think_template"], _STATE["think_toggle"] = _template_flags(llm)
         _STATE["model"] = llm
         _STATE["path"] = path
         _STATE["error"] = None
@@ -301,12 +304,121 @@ def ensure_loaded() -> None:
 
 
 def _clean(text: str) -> str:
-    """Strips reasoning fences if a model emits them despite chat templating."""
+    """Removes reasoning from a finished completion. Reasoning models write
+    their thinking first and the answer after </think>; when the reply is cut
+    off while still thinking there is no answer, so the result is empty."""
     if "</think>" in text:
         text = text.split("</think>")[-1]
-    if text.strip().startswith("</think>") and "</think>" in text:
-        text = text.split("</think>", 1)[1]
+    elif text.lstrip().startswith("<think>"):
+        return ""
     return text.strip()
+
+
+def _friendly_engine_error(e: Exception) -> Exception:
+    """llama.cpp reports a too-long prompt as a bare ValueError; say what it means."""
+    if "exceed context window" in str(e).lower():
+        return RuntimeError(
+            f"The request is larger than the model's context window ({settings.n_ctx} tokens). "
+            "Use a smaller document, or raise FORTIS_N_CTX (needs more RAM/VRAM)."
+        )
+    return e
+
+
+NO_ANSWER_MSG = (
+    "The model spent its whole token budget thinking and gave no answer. "
+    "Try again, ask a narrower question, or pick a non-reasoning model in Model."
+)
+
+
+class _ThinkFilter:
+    """Streaming filter that removes reasoning from a token stream.
+
+    States: start (probing the first characters), wait (model is known to
+    reason but its <think> was opened by the chat template, so the output is
+    reasoning up to </think> with no opening tag), think (explicit <think>
+    seen), answer (pass-through). Handles tags split across chunks."""
+    OPEN, CLOSE, PROBE = "<think>", "</think>", 32
+
+    def __init__(self, assume_reasoning: bool = False):
+        self.state = "wait" if assume_reasoning else "start"
+        self.buf = ""
+        self.strip_lead = False  # drop blank lines that follow </think>
+
+    def feed(self, piece: str) -> str:
+        self.buf += piece
+        while True:
+            if self.state in ("start", "wait"):
+                s = self.buf.lstrip()
+                if s.startswith(self.OPEN):
+                    self.buf = s[len(self.OPEN):]
+                    self.state = "think"
+                    continue
+                i = self.buf.find(self.CLOSE)
+                if i != -1:
+                    self.buf = self.buf[i + len(self.CLOSE):]
+                    self.state = "answer"
+                    self.strip_lead = True
+                    continue
+                if self.state == "wait":
+                    return ""
+                if self.OPEN.startswith(s) and len(s) < len(self.OPEN):
+                    return ""  # could still become "<think>"
+                if len(self.buf) < self.PROBE:
+                    return ""
+                self.state = "answer"
+                continue
+            if self.state == "think":
+                i = self.buf.find(self.CLOSE)
+                if i == -1:
+                    self.buf = self.buf[-(len(self.CLOSE) - 1):]  # keep a possible split tag
+                    return ""
+                self.buf = self.buf[i + len(self.CLOSE):]
+                self.state = "answer"
+                self.strip_lead = True
+                continue
+            out, self.buf = self.buf, ""
+            if self.CLOSE in out:
+                out = out.split(self.CLOSE)[-1]
+            if self.strip_lead:
+                out = out.lstrip()
+                if out:
+                    self.strip_lead = False
+            return out
+
+    def finish(self) -> str:
+        if self.state == "think":
+            return NO_ANSWER_MSG          # ran out of tokens while still reasoning
+        if self.state in ("start", "wait"):
+            out, self.buf = self.buf, ""  # no tags at all: it was a direct answer
+            return out
+        return ""
+
+
+def _template_flags(llm) -> tuple:
+    """(template mentions <think>, template has an enable_thinking switch)."""
+    try:
+        tpl = (getattr(llm, "metadata", None) or {}).get("tokenizer.chat_template", "") or ""
+    except Exception:
+        tpl = ""
+    return ("<think>" in tpl, "enable_thinking" in tpl)
+
+
+def _assume_reasoning() -> bool:
+    """True when the loaded model will emit reasoning we must filter out."""
+    if not _STATE.get("think_template"):
+        return False
+    if _STATE.get("think_toggle") and not settings.thinking:
+        return False  # we switch thinking off via the template
+    return True
+
+
+def _generation_limit(messages, base: int) -> int:
+    """Reasoning models spend tokens thinking, so give them extra headroom,
+    but never more than the context window can hold."""
+    if not _assume_reasoning():
+        return base
+    est_prompt = sum(len(m.get("content", "")) for m in messages) // 3 + 64
+    return max(256, max(base, min(2 * base, settings.n_ctx - est_prompt - 128)))
 
 
 def _extract_json_text(raw: str) -> str:
@@ -320,14 +432,38 @@ def _extract_json_text(raw: str) -> str:
     return text
 
 
-def _complete(llm, messages, temperature, max_tokens, stream=False):
-    return llm.create_chat_completion(
+def _handler_for(llm):
+    from llama_cpp import llama_chat_format
+    return (
+        getattr(llm, "chat_handler", None)
+        or getattr(llm, "_chat_handlers", {}).get(getattr(llm, "chat_format", None))
+        or llama_chat_format.get_chat_completion_handler(llm.chat_format)
+    )
+
+
+def _complete(llm, messages, temperature, max_tokens, stream=False, json_mode=False):
+    kw = dict(
         messages=messages,
         max_tokens=max_tokens,
         temperature=temperature,
         stop=_STOP_TOKENS,
         stream=stream,
     )
+    if json_mode and settings.json_grammar:
+        kw["response_format"] = {"type": "json_object"}
+    try:
+        if _STATE.get("think_toggle"):
+            # create_chat_completion cannot forward template variables, the
+            # chat handler can: this switches Qwen3.x thinking on/off.
+            return _handler_for(llm)(llama=llm, enable_thinking=settings.thinking, **kw)
+        return llm.create_chat_completion(**kw)
+    except Exception:
+        if "response_format" in kw:
+            kw.pop("response_format")  # grammar unsupported here: free-form JSON
+            return llm.create_chat_completion(**kw)
+        if _STATE.get("think_toggle"):
+            return llm.create_chat_completion(**kw)  # handler route unavailable
+        raise
 
 
 async def chat(
@@ -342,17 +478,21 @@ async def chat(
     # Resolve the default outside the executor closure: assigning to
     # max_tokens inside run() would make it a closure-local name and the
     # first read would raise UnboundLocalError.
-    limit = max_tokens if max_tokens is not None else (3072 if json_mode else 2048)
+    limit = _generation_limit(messages, max_tokens if max_tokens is not None else (3072 if json_mode else 2048))
 
     def run() -> str:
         if not _INFER_LOCK.acquire(timeout=_LOCK_WAIT_S):
             raise RuntimeError(_BUSY_MSG)
         try:
-            out = _complete(llm, messages, temperature, limit)
+            out = _complete(llm, messages, temperature, limit, json_mode=json_mode)
+        except ValueError as ve:
+            raise _friendly_engine_error(ve) from ve
         finally:
             _INFER_LOCK.release()
-        content = out["choices"][0]["message"].get("content", "") or ""
-        content = _clean(content)
+        raw = out["choices"][0]["message"].get("content", "") or ""
+        content = _clean(raw)
+        if raw.strip() and not content:
+            raise RuntimeError(NO_ANSWER_MSG)
         if json_mode:
             content = _extract_json_text(content)
         return content
@@ -369,28 +509,29 @@ async def chat_stream(
     queue: asyncio.Queue = asyncio.Queue()
     cancel = threading.Event()  # set when the consumer goes away
 
+    limit = _generation_limit(messages, 2048)
+
     def run():
         if not _INFER_LOCK.acquire(timeout=_LOCK_WAIT_S):
             loop.call_soon_threadsafe(queue.put_nowait, ("error", _BUSY_MSG))
             return
         try:
-            stream = _complete(llm, messages, temperature, 2048, stream=True)
-            in_reasoning = False
+            stream = _complete(llm, messages, temperature, limit, stream=True)
+            filt = _ThinkFilter(assume_reasoning=_assume_reasoning())
             for part in stream:
                 if cancel.is_set():
                     break  # client disconnected: free the model for the next request
                 delta = part["choices"][0].get("delta", {})
-                piece = delta.get("content") or ""
-                reasoning = delta.get("reasoning_content") or ""
-                if piece and "</think>" in piece:
-                    piece = piece.split("</think>")[-1]
+                piece = filt.feed(delta.get("content") or "")
                 if piece:
                     loop.call_soon_threadsafe(queue.put_nowait, ("t", piece))
-                elif reasoning and not in_reasoning:
-                    in_reasoning = True  # suppress reasoning from the UI stream
+            if not cancel.is_set():
+                tail = filt.finish()
+                if tail:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("t", tail))
             loop.call_soon_threadsafe(queue.put_nowait, ("done", ""))
         except Exception as e:
-            loop.call_soon_threadsafe(queue.put_nowait, ("error", str(e)))
+            loop.call_soon_threadsafe(queue.put_nowait, ("error", str(_friendly_engine_error(e))))
         finally:
             _INFER_LOCK.release()
 
@@ -443,3 +584,5 @@ def unload() -> None:
         _STATE["path"] = None
         _STATE["error"] = None
         _STATE["offload_level"] = None
+        _STATE["think_template"] = False
+        _STATE["think_toggle"] = False

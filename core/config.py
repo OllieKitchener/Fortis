@@ -84,6 +84,14 @@ class Settings:
     # Vulkan (AMD/Intel) only: index of the GPU to use, as listed by
     # `vulkaninfo --summary`. Empty = let llama.cpp choose (discrete first).
     vk_device: str = os.getenv("FORTIS_VK_DEVICE", "")
+    # Reasoning ("thinking") models. Off by default: thinking burns the token
+    # budget, slows answers and broke JSON reports. Only affects models whose
+    # chat template has an enable_thinking switch (Qwen3.x); models that always
+    # think (DeepSeek-R1 distills) have their reasoning filtered out instead.
+    thinking: bool = os.getenv("FORTIS_THINKING", "0") == "1"
+    # Constrain report/analysis JSON output with a JSON grammar so it cannot
+    # come back malformed. Falls back to free-form output if unsupported.
+    json_grammar: bool = os.getenv("FORTIS_JSON_GRAMMAR", "1") == "1"
     # Flash attention cuts KV-cache memory and speeds long prompts on GPU.
     # Off by default because support varies by driver/backend.
     flash_attn: bool = os.getenv("FORTIS_FLASH_ATTN", "0") == "1"

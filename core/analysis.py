@@ -30,6 +30,8 @@ from .config import settings
 from engine import chat
 from .reports.schema import SecurityReport
 from .token_utils import count_tokens
+from .ingestion import chunk_text
+from .prompt_budget import prompt_budget, est_tokens, CHARS_PER_TOKEN
 from .structured import is_valid_mermaid
 
 logger = logging.getLogger(__name__)
@@ -154,6 +156,88 @@ inside the JSON string, no @{...} shape syntax, quoted labels, under ~15 nodes).
 """
 
 
+# Report calls ask for up to this many reply tokens; the prompt must leave room.
+_REPORT_GEN_TOKENS = 3072
+CONVERSATION_SOURCE = "conversation.txt"
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4, "info": 4}
+_TRUNC_NOTE = "\n[... truncated to fit the model's context window ...]"
+
+
+class MalformedModelOutput(ValueError):
+    """The model answered, but not with usable JSON / schema."""
+
+
+def _prompt_chars_budget(system_prompt: str) -> int:
+    """Characters of user content that fit next to *system_prompt* and the
+    reply inside the model window. Sizing matters: a prompt that overflows the
+    window makes llama.cpp raise a ValueError, which used to be misreported as
+    malformed JSON."""
+    tokens = prompt_budget(settings.n_ctx, reserve=_REPORT_GEN_TOKENS) - est_tokens(system_prompt) - 32
+    return max(1500, tokens * CHARS_PER_TOKEN)
+
+
+def _fit_batch_tokens(batch_tokens: int, system_prompt: str) -> int:
+    """Clamp a map-batch size (count_tokens units) so one batch always fits."""
+    return max(200, min(batch_tokens, _prompt_chars_budget(system_prompt) // 4 - 40))
+
+
+def _truncate(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    return text[: max(0, max_chars - len(_TRUNC_NOTE))].rstrip() + _TRUNC_NOTE
+
+
+def _fit_findings(findings: List[Dict], max_chars: int) -> str:
+    """Most severe findings first, as many as fit."""
+    ordered = sorted(findings, key=lambda f: _SEVERITY_RANK.get(str(f.get("severity", "")).lower(), 5))
+    kept: List[Dict] = []
+    used = 2
+    for f in ordered:
+        cost = len(json.dumps(f)) + 2
+        if used + cost > max_chars:
+            continue
+        kept.append(f)
+        used += cost
+    return json.dumps(kept)
+
+
+def _conversation_chunks(engagement_id: str) -> List[str]:
+    """The persisted chat as a pseudo-document, so Fortis can report on a
+    conversation when no files have been uploaded."""
+    try:
+        history = store.get_chat_history(engagement_id)
+    except KeyError:
+        return []
+    lines = [
+        f"{'Client' if m['role'] == 'user' else 'Fortis'}: {m['content']}"
+        for m in history
+        if (m.get("content") or "").strip()
+    ]
+    text = "\n\n".join(lines)
+    return chunk_text(text) if text.strip() else []
+
+
+def _list_sources(engagement_id: str) -> List[str]:
+    files = vectorstore.list_engagement_files(engagement_id)
+    if files:
+        return files
+    return [CONVERSATION_SOURCE] if _conversation_chunks(engagement_id) else []
+
+
+def _get_chunks(engagement_id: str, filename: str) -> List[str]:
+    if filename == CONVERSATION_SOURCE:
+        return _conversation_chunks(engagement_id)
+    return vectorstore.get_document_chunks(engagement_id, filename)
+
+
+def _validate_report(data: Dict) -> SecurityReport:
+    try:
+        return SecurityReport.model_validate(data)
+    except ValueError as e:  # pydantic.ValidationError is a ValueError
+        logger.error("Report JSON failed schema validation: %s", e)
+        raise MalformedModelOutput("Analysis model returned malformed output. Try again.") from e
+
+
 def _token_count(text: str) -> int:
     return count_tokens(text)
 
@@ -175,7 +259,7 @@ def _batch_chunks(chunks: List[str], max_tokens: int) -> List[List[str]]:
     return batches
 
 
-def _framework_context_block() -> str:
+def _framework_context_block(max_chars: int = 0) -> str:
     seen: Dict[Tuple[str, str], Dict] = {}
     for q in FRAMEWORK_PROBE_QUERIES:
         for h in vectorstore.query_frameworks(q, top_k=2):
@@ -183,12 +267,17 @@ def _framework_context_block() -> str:
             seen[(meta["framework"], meta["control_id"])] = h
 
     parts = ["=== Framework reference controls ==="]
+    used = len(parts[0])
     for (_, _), h in sorted(seen.items()):
         meta = h["metadata"]
         tag = f"{meta.get('framework')} {meta.get('control_id')}"
         version = meta.get("version")
         suffix = f" ({version})" if version else ""
-        parts.append(f"[{tag}{suffix}] {h['text']}")
+        line = f"[{tag}{suffix}] {h['text']}"
+        if max_chars and used + len(line) + 1 > max_chars:
+            break
+        parts.append(line)
+        used += len(line) + 1
     return "\n".join(parts)
 
 
@@ -204,15 +293,18 @@ def _engagement_header(engagement_id: str) -> str:
 
 
 async def _call_json(system_prompt: str, user_content: str) -> Dict:
+    # Only malformed model output is retried. Engine errors (context overflow,
+    # model not loaded, busy) propagate unchanged: retrying cannot fix them and
+    # relabelling them "malformed" hid the real cause.
     try:
         return await _call_json_once(system_prompt, user_content)
-    except (json.JSONDecodeError, ValueError):
+    except MalformedModelOutput:
         logger.warning("Malformed analysis JSON; retrying once")
     try:
         return await _call_json_once(system_prompt, user_content)
-    except (json.JSONDecodeError, ValueError):
+    except MalformedModelOutput:
         logger.error("Model returned invalid JSON twice")
-        raise ValueError("Analysis model returned malformed output. Try again.")
+        raise MalformedModelOutput("Analysis model returned malformed output. Try again.")
 
 
 async def _call_json_once(system_prompt: str, user_content: str) -> Dict:
@@ -221,7 +313,13 @@ async def _call_json_once(system_prompt: str, user_content: str) -> Dict:
         temperature=0.1,
         json_mode=True,
     )
-    return _parse_json_response(raw)
+    try:
+        data = _parse_json_response(raw)
+    except json.JSONDecodeError as e:
+        raise MalformedModelOutput(str(e)) from e
+    if not isinstance(data, dict):
+        raise MalformedModelOutput("JSON root is not an object")
+    return data
 
 
 def _parse_json_response(text: str) -> Dict:
@@ -245,23 +343,29 @@ def _parse_json_response(text: str) -> Dict:
 # ---- Flat path (small engagements) --------------------------------------
 
 async def _generate_flat(engagement_id: str, focus_instructions: str) -> SecurityReport:
-    filenames = vectorstore.list_engagement_files(engagement_id)
+    filenames = _list_sources(engagement_id)
     parts = ["=== Uploaded document excerpts ==="]
     for filename in filenames:
-        for i, chunk in enumerate(vectorstore.get_document_chunks(engagement_id, filename)):
+        for i, chunk in enumerate(_get_chunks(engagement_id, filename)):
             parts.append(f"[{filename} — chunk {i}]\n{chunk}")
+    docs_text = "\n\n".join(parts)
 
-    user_content = (
-        _engagement_header(engagement_id)
-        + "\n\n".join(parts)
-        + "\n\n"
-        + _framework_context_block()
-    )
-    if focus_instructions:
-        user_content += f"\n\n=== Additional client instructions ===\n{focus_instructions}"
+    budget = _prompt_chars_budget(FLAT_SYSTEM_PROMPT)
+    header = _engagement_header(engagement_id)
+    focus = f"=== Additional client instructions ===\n{focus_instructions}" if focus_instructions else ""
+    framework = _framework_context_block(max_chars=int(budget * 0.25))
+    docs_budget = budget - len(header) - len(framework) - len(focus) - 40
+    if len(docs_text) > docs_budget:
+        logger.info("Flat pass would overflow the context window (%d > %d chars); using map-reduce",
+                    len(docs_text), docs_budget)
+        return await _generate_map_reduce(engagement_id, focus_instructions)
+
+    user_content = header + docs_text + "\n\n" + framework
+    if focus:
+        user_content += "\n\n" + focus
 
     data = await _call_json(FLAT_SYSTEM_PROMPT, user_content)
-    return SecurityReport.model_validate(data)
+    return _validate_report(data)
 
 
 # ---- Map-reduce path (large engagements) ---------------------------------
@@ -277,7 +381,7 @@ def _plan_map_batches(engagement_id: str, filenames: List[str], max_tokens: int)
     slow backends can use fewer, larger LLM calls."""
     plan: List[Tuple[str, List[List[str]]]] = []
     for filename in filenames:
-        chunks = vectorstore.get_document_chunks(engagement_id, filename)
+        chunks = _get_chunks(engagement_id, filename)
         plan.append((filename, _batch_chunks(chunks, max_tokens)))
     return plan
 
@@ -298,8 +402,9 @@ async def _map_document(filename: str, batches: List[List[str]]) -> Tuple[List[D
 
 
 async def _generate_map_reduce(engagement_id: str, focus_instructions: str) -> SecurityReport:
-    filenames = vectorstore.list_engagement_files(engagement_id)
-    plan = _plan_map_batches(engagement_id, filenames, _effective_batch_tokens())
+    filenames = _list_sources(engagement_id)
+    batch_tokens = _fit_batch_tokens(_effective_batch_tokens(), MAP_SYSTEM_PROMPT)
+    plan = _plan_map_batches(engagement_id, filenames, batch_tokens)
 
     progress.start(
         total=sum(len(batches) for _, batches in plan) + 1,
@@ -316,19 +421,27 @@ async def _generate_map_reduce(engagement_id: str, focus_instructions: str) -> S
             file_summaries.append(f"{filename}: " + "; ".join(key_points))
 
     progress.update(done=progress.snapshot()["total"] - 1, stage="reduce", detail="Merging candidate findings")
-    reduce_parts = [_engagement_header(engagement_id)]
-    reduce_parts.append("=== Per-file summaries ===\n" + "\n".join(file_summaries))
-    reduce_parts.append(
-        "=== Candidate findings extracted from all batches ===\n"
-        + json.dumps(all_candidate_findings, indent=2)
-    )
-    reduce_parts.append(_framework_context_block())
-    if focus_instructions:
-        reduce_parts.append(f"=== Additional client instructions ===\n{focus_instructions}")
+
+    # The reduce prompt grows with every finding, so share the window between
+    # its parts instead of letting it overflow: summaries 20%, framework 20%,
+    # findings get the rest (most severe first).
+    budget = _prompt_chars_budget(REDUCE_SYSTEM_PROMPT)
+    header = _engagement_header(engagement_id)
+    focus = f"=== Additional client instructions ===\n{focus_instructions}" if focus_instructions else ""
+    summaries = _truncate("=== Per-file summaries ===\n" + "\n".join(file_summaries), int(budget * 0.2))
+    framework = _framework_context_block(max_chars=int(budget * 0.2))
+    findings_budget = budget - len(header) - len(summaries) - len(framework) - len(focus) - 120
+    findings_text = _fit_findings(all_candidate_findings, max(500, findings_budget))
+
+    reduce_parts = [header, summaries,
+                    "=== Candidate findings extracted from all batches ===\n" + findings_text,
+                    framework]
+    if focus:
+        reduce_parts.append(focus)
 
     user_content = "\n\n".join(reduce_parts)
     data = await _call_json(REDUCE_SYSTEM_PROMPT, user_content)
-    return SecurityReport.model_validate(data)
+    return _validate_report(data)
 
 
 # ---- Entry point ----------------------------------------------------------
@@ -344,13 +457,16 @@ async def generate_security_report(engagement_id: str, focus_instructions: str =
 
 
 async def _generate_security_report_inner(engagement_id: str, focus_instructions: str = "") -> SecurityReport:
-    filenames = vectorstore.list_engagement_files(engagement_id)
+    filenames = _list_sources(engagement_id)
     if not filenames:
-        raise ValueError("No documents have been uploaded for this engagement yet.")
+        raise ValueError(
+            "No documents have been uploaded for this engagement yet. "
+            "Upload a file, or chat with Fortis first and I can report on the conversation."
+        )
 
     total_tokens = 0
     for filename in filenames:
-        for chunk in vectorstore.get_document_chunks(engagement_id, filename):
+        for chunk in _get_chunks(engagement_id, filename):
             total_tokens += _token_count(chunk)
 
     if total_tokens <= settings.hierarchical_threshold_tokens:

@@ -894,7 +894,10 @@ function renderHardwareStatusLine(hwd) {
   const parts = [];
   const offload = hwd && hwd.offload;
   if (offload === 'full') {
-    parts.push('GPU: all layers offloaded' + (hwd.backend_wheel && hwd.backend_wheel !== 'cpu' ? ' (' + hwd.backend_wheel.toUpperCase() + ')' : ''));
+    const be = hwd && hwd.backend_wheel;
+    parts.push(be === 'vulkan' || be === 'hip'
+      ? 'GPU: all layers offloaded (' + be.toUpperCase() + ')'
+      : 'GPU: all layers offloaded (CUDA)');
   } else if (offload === 'partial') {
     const n = Number(hwd.offload_layers !== undefined ? hwd.offload_layers : hwd.layers_offloaded);
     parts.push('GPU: partial offload' + (Number.isFinite(n) && n > 0 ? ' (' + n + ' of layers)' : ''));

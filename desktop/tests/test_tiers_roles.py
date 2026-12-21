@@ -391,42 +391,36 @@ def test_model_select_sets_n_ctx_from_tier(monkeypatch):
     from core.config import settings
     import engine.model_manager as model_manager
     import tempfile
-    import shutil
     import os
-
+    
     original_n_ctx = settings.n_ctx
-
+    
     tmpdir = tempfile.mkdtemp(prefix="fortis-test-select-")
-    try:
-        fake_model = os.path.join(tmpdir, "Llama-3.1-8B-Q3_K_M-GGUF.gguf")
-        with open(fake_model, "wb") as f:
-            f.write(b"fake 8b llama")
-
-        monkeypatch.setattr(model_manager, "_STATE_FILE", os.path.join(tmpdir, "active_model.json"))
-        monkeypatch.setattr(settings, "models_dir", tmpdir)
-
-        def mock_list_local_models():
-            return [{"path": fake_model, "name": "Llama-3.1-8B-Q3_K_M-GGUF.gguf", "size_gb": 3.9}]
-
-        monkeypatch.setattr(model_manager, "list_local_models", mock_list_local_models)
-
-        captured_n_ctx = {}
-
-        original_set_selection = model_manager.set_selection
-
-        def capture_set_selection(path):
-            original_set_selection(path)
-            captured_n_ctx["n_ctx"] = model_manager.TIERS.get("8b-llama", {}).get("n_ctx", 8192)
-
-        monkeypatch.setattr(model_manager, "set_selection", capture_set_selection)
-
-        with TestClient(app) as client:
-            resp = client.post("/api/model/select", json={"tier": "8b-llama"})
-            assert resp.status_code == 200
-            data = resp.json()
-            assert data["status"] == "selected"
-
-        assert captured_n_ctx.get("n_ctx") == 12288
-    finally:
-        settings.n_ctx = original_n_ctx
-        shutil.rmtree(tmpdir, ignore_errors=True)
+    fake_model = os.path.join(tmpdir, "Llama-3.1-8B-Q3_K_M-GGUF.gguf")
+    with open(fake_model, "wb") as f:
+        f.write(b"fake 8b llama")
+    
+    def mock_list_local_models():
+        return [{"path": fake_model, "name": "Llama-3.1-8B-Q3_K_M-GGUF.gguf", "size_gb": 3.9}]
+    
+    monkeypatch.setattr(model_manager, "list_local_models", mock_list_local_models)
+    
+    captured_n_ctx = {}
+    
+    original_set_selection = model_manager.set_selection
+    
+    def capture_set_selection(path):
+        original_set_selection(path)
+        captured_n_ctx["n_ctx"] = model_manager.TIERS.get("8b-llama", {}).get("n_ctx", 8192)
+    
+    monkeypatch.setattr(model_manager, "set_selection", capture_set_selection)
+    
+    with TestClient(app) as client:
+        resp = client.post("/api/model/select", json={"tier": "8b-llama"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "selected"
+    
+    assert captured_n_ctx.get("n_ctx") == 12288
+    
+    settings.n_ctx = original_n_ctx

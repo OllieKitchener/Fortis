@@ -1,0 +1,217 @@
+{
+  "holdout": {
+    "deterministic": {
+      "cases": 20,
+      "severity_accuracy": 0.3,
+      "within_one": 0.6,
+      "under_triage_rate": 0.6,
+      "over_triage_rate": 0.1,
+      "escalation": {
+        "precision": 0.75,
+        "recall": 0.2727272727272727,
+        "f1": 0.39999999999999997,
+        "tp": 3,
+        "fp": 1,
+        "fn": 8
+      },
+      "techniques": {
+        "precision": 1.0,
+        "recall": 0.7222222222222222,
+        "f1": 0.8387096774193548,
+        "tp": 13,
+        "fp": 0,
+        "fn": 5
+      },
+      "grc_accuracy": 0.95,
+      "by_category": {
+        "endpoint": {
+          "correct": 2,
+          "total": 6
+        },
+        "cloud": {
+          "correct": 0,
+          "total": 1
+        },
+        "identity": {
+          "correct": 0,
+          "total": 4
+        },
+        "network": {
+          "correct": 2,
+          "total": 5
+        },
+        "email": {
+          "correct": 0,
+          "total": 1
+        },
+        "auth": {
+          "correct": 1,
+          "total": 1
+        },
+        "ransomware": {
+          "correct": 1,
+          "total": 1
+        },
+        "lateral": {
+          "correct": 0,
+          "total": 1
+        }
+      },
+      "latency_ms_mean": 0.3578631000095811,
+      "misses": [
+        {
+          "id": "wmi-ps-download",
+          "expected": "High",
+          "got": "Low",
+          "score": 2,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [
+            "T1105"
+          ],
+          "extra_techniques": []
+        },
+        {
+          "id": "s3-public-bucket",
+          "expected": "High",
+          "got": "Informational",
+          "score": 0,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "av-quarantined-loader",
+          "expected": "Low",
+          "got": "Informational",
+          "score": -2,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "curl-pipe-sh",
+          "expected": "High",
+          "got": "Medium",
+          "score": 4,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "vpn-geo-hop",
+          "expected": "Medium",
+          "got": "Informational",
+          "score": 0,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [
+            "T1078"
+          ],
+          "extra_techniques": []
+        },
+        {
+          "id": "regular-interval-proxy",
+          "expected": "High",
+          "got": "Informational",
+          "score": 0,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [
+            "T1071.001"
+          ],
+          "extra_techniques": []
+        },
+        {
+          "id": "defender-auto-clean",
+          "expected": "Low",
+          "got": "Informational",
+          "score": -2,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "syn-flood",
+          "expected": "High",
+          "got": "Informational",
+          "score": 0,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "okta-super-admin",
+          "expected": "High",
+          "got": "Informational",
+          "score": 0,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [
+            "T1098"
+          ],
+          "extra_techniques": []
+        },
+        {
+          "id": "bec-gift-cards",
+          "expected": "High",
+          "got": "Low",
+          "score": 1,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [
+            "T1566"
+          ],
+          "extra_techniques": []
+        },
+        {
+          "id": "domain-admins-recon",
+          "expected": "Medium",
+          "got": "Low",
+          "score": 2,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "psexec-approved-change",
+          "expected": "Low",
+          "got": "High",
+          "score": 8,
+          "escalate_expected": false,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "mailbox-forward-rule",
+          "expected": "High",
+          "got": "Medium",
+          "score": 5,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "ping-sweep-approved",
+          "expected": "Informational",
+          "got": "Low",
+          "score": 2,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        }
+      ]
+    }
+  },
+  "_note": "FROZEN first run of the CURRENT triage held-out set (v2), scored before any fix derived from it. It is still unburned. Recorded before the silent-miss metric existed; the deterministic severity/escalation/technique numbers were re-verified identical after the later guardrail change and unit-test-driven rule fixes.",
+  "_recorded": "2026-12-20"
+}

@@ -15,6 +15,7 @@ from core import store, vectorstore, rag
 from core.config import settings
 from core.ingestion import extract_text, chunk_text_enriched
 from core.intel import enrich as intel_enrich
+from core.agent import triage as triage_agent
 from core.report_intent import (
     detect_report_request,
     format_report_reply,
@@ -246,6 +247,14 @@ class Orchestrator:
         fmt = detect_report_request(user_text)
         if fmt:
             return {"kind": "report", "text": self.generate_report(engagement_id, fmt, user_text)}
+
+        triage_kind = triage_agent.detect_triage_request(user_text) if settings.agent_enabled else None
+        if triage_kind:
+            return {
+                "kind": "chat",
+                "text": _run_async(triage_agent.answer_triage_request(engagement_id, user_text, triage_kind)),
+                "upload_note": upload_note,
+            }
 
         intel_kind = intel_enrich.detect_intel_request(user_text) if settings.intel_enabled else None
         if intel_kind:

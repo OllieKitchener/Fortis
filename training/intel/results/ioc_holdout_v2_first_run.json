@@ -1,0 +1,77 @@
+{
+  "cases": 27,
+  "micro": {
+    "precision": 1.0,
+    "recall": 0.9090909090909091,
+    "f1": 0.9523809523809523,
+    "tp": 30,
+    "fp": 0,
+    "fn": 3
+  },
+  "per_type": {
+    "ipv4": {
+      "tp": 10,
+      "fp": 0,
+      "fn": 0
+    },
+    "url": {
+      "tp": 4,
+      "fp": 0,
+      "fn": 1
+    },
+    "domain": {
+      "tp": 10,
+      "fp": 0,
+      "fn": 2
+    },
+    "email": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0
+    },
+    "ipv6": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0
+    },
+    "cve": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0
+    },
+    "sha256": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0
+    }
+  },
+  "failures": [
+    {
+      "case": "spaced-defang",
+      "type": "domain",
+      "missing": [
+        "evil.example.com"
+      ],
+      "unexpected": []
+    },
+    {
+      "case": "json-escaped-slashes",
+      "type": "url",
+      "missing": [
+        "http://evil.example.org/a.php"
+      ],
+      "unexpected": []
+    },
+    {
+      "case": "json-escaped-slashes",
+      "type": "domain",
+      "missing": [
+        "evil.example.org"
+      ],
+      "unexpected": []
+    }
+  ],
+  "latency_ms_mean": 0.04406192592535755,
+  "_note": "FROZEN first run of ioc_holdout v2 BEFORE the two fixes it exposed (spaced defanging, JSON-escaped slashes). v2 is now burned and merged into the dev set.",
+  "_recorded": "2026-12-20"
+}

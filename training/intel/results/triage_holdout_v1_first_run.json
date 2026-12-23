@@ -1,0 +1,219 @@
+{
+  "holdout": {
+    "deterministic": {
+      "cases": 20,
+      "severity_accuracy": 0.55,
+      "within_one": 0.75,
+      "under_triage_rate": 0.25,
+      "over_triage_rate": 0.2,
+      "escalation": {
+        "precision": 0.8,
+        "recall": 0.6666666666666666,
+        "f1": 0.7272727272727272,
+        "tp": 8,
+        "fp": 2,
+        "fn": 4
+      },
+      "techniques": {
+        "precision": 0.7777777777777778,
+        "recall": 0.84,
+        "f1": 0.8076923076923077,
+        "tp": 21,
+        "fp": 6,
+        "fn": 4
+      },
+      "grc_accuracy": 0.95,
+      "by_category": {
+        "ransomware": {
+          "correct": 2,
+          "total": 2
+        },
+        "endpoint": {
+          "correct": 3,
+          "total": 5
+        },
+        "auth": {
+          "correct": 1,
+          "total": 3
+        },
+        "identity": {
+          "correct": 1,
+          "total": 2
+        },
+        "network": {
+          "correct": 1,
+          "total": 2
+        },
+        "cloud": {
+          "correct": 0,
+          "total": 1
+        },
+        "info": {
+          "correct": 2,
+          "total": 2
+        },
+        "web": {
+          "correct": 1,
+          "total": 2
+        },
+        "email": {
+          "correct": 0,
+          "total": 1
+        }
+      },
+      "latency_ms_mean": 1.145344400003978,
+      "misses": [
+        {
+          "id": "wmic-shadow-delete",
+          "expected": "Critical",
+          "got": "Critical",
+          "score": 5,
+          "escalate_expected": true,
+          "escalate_got": true,
+          "missing_techniques": [
+            "T1490"
+          ],
+          "extra_techniques": []
+        },
+        {
+          "id": "macro-certutil",
+          "expected": "High",
+          "got": "High",
+          "score": 8,
+          "escalate_expected": true,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": [
+            "T1204.002"
+          ]
+        },
+        {
+          "id": "ssh-root-success",
+          "expected": "High",
+          "got": "Critical",
+          "score": 9,
+          "escalate_expected": true,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "iso-rundll32",
+          "expected": "High",
+          "got": "Medium",
+          "score": 4,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "few-failed-internal",
+          "expected": "Informational",
+          "got": "High",
+          "score": 7,
+          "escalate_expected": false,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": [
+            "T1078",
+            "T1110"
+          ]
+        },
+        {
+          "id": "mfa-fatigue",
+          "expected": "High",
+          "got": "Informational",
+          "score": 0,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "pentest-authorised",
+          "expected": "Informational",
+          "got": "High",
+          "score": 7,
+          "escalate_expected": false,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "cloud-key-abuse",
+          "expected": "High",
+          "got": "Informational",
+          "score": 0,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [
+            "T1078"
+          ],
+          "extra_techniques": []
+        },
+        {
+          "id": "aspx-shell-upload",
+          "expected": "High",
+          "got": "High",
+          "score": 6,
+          "escalate_expected": true,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": [
+            "T1033"
+          ]
+        },
+        {
+          "id": "dnscat-tunnel",
+          "expected": "High",
+          "got": "High",
+          "score": 4,
+          "escalate_expected": true,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": [
+            "T1071.001"
+          ]
+        },
+        {
+          "id": "proxylogon",
+          "expected": "Critical",
+          "got": "Medium",
+          "score": 4,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [
+            "T1059.003",
+            "T1190"
+          ],
+          "extra_techniques": []
+        },
+        {
+          "id": "anydesk-unticketed",
+          "expected": "Medium",
+          "got": "Low",
+          "score": 2,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "phish-simulation",
+          "expected": "Informational",
+          "got": "Low",
+          "score": 2,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": [
+            "T1566.002"
+          ]
+        }
+      ]
+    }
+  },
+  "_note": "FROZEN first run of triage_holdout_v1 BEFORE any fix derived from it. v1 is now burned and was merged into the dev set.",
+  "_recorded": "2026-12-19"
+}

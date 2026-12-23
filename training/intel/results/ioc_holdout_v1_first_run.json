@@ -1,0 +1,133 @@
+{
+  "cases": 37,
+  "micro": {
+    "precision": 0.9210526315789473,
+    "recall": 0.9333333333333333,
+    "f1": 0.9271523178807947,
+    "tp": 70,
+    "fp": 6,
+    "fn": 5
+  },
+  "per_type": {
+    "md5": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0
+    },
+    "sha256": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0
+    },
+    "ipv4": {
+      "tp": 18,
+      "fp": 0,
+      "fn": 0
+    },
+    "domain": {
+      "tp": 26,
+      "fp": 2,
+      "fn": 1
+    },
+    "url": {
+      "tp": 9,
+      "fp": 3,
+      "fn": 3
+    },
+    "email": {
+      "tp": 9,
+      "fp": 0,
+      "fn": 0
+    },
+    "ipv6": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0
+    },
+    "cve": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 1
+    },
+    "sha1": {
+      "tp": 0,
+      "fp": 1,
+      "fn": 0
+    }
+  },
+  "failures": [
+    {
+      "case": "proxy-csv",
+      "type": "url",
+      "missing": [
+        "http://dl.fileshare-cdn.xyz/payload.exe"
+      ],
+      "unexpected": [
+        "http://dl.fileshare-cdn.xyz/payload.exe,200,application/octet-stream"
+      ]
+    },
+    {
+      "case": "encoded-url-in-query",
+      "type": "domain",
+      "missing": [],
+      "unexpected": [
+        "2fevil.example.net"
+      ]
+    },
+    {
+      "case": "uppercase-defang",
+      "type": "url",
+      "missing": [
+        "https://evil.example.org/PAY"
+      ],
+      "unexpected": [
+        "httpS://EVIL.EXAMPLE.ORG/PAY"
+      ]
+    },
+    {
+      "case": "fullwidth-dots",
+      "type": "domain",
+      "missing": [
+        "evil.example.net"
+      ],
+      "unexpected": []
+    },
+    {
+      "case": "unicode-hyphen-cve",
+      "type": "cve",
+      "missing": [
+        "CVE-2021-44228"
+      ],
+      "unexpected": []
+    },
+    {
+      "case": "trap-git-commit-sha",
+      "type": "sha1",
+      "missing": [],
+      "unexpected": [
+        "3b18e512dba79e4c8300dd08aeb37f8e728b8dad"
+      ]
+    },
+    {
+      "case": "trap-java-package",
+      "type": "domain",
+      "missing": [],
+      "unexpected": [
+        "com.example.app"
+      ]
+    },
+    {
+      "case": "wikipedia-parentheses",
+      "type": "url",
+      "missing": [
+        "https://en.wikipedia.org/wiki/Foo_(bar)"
+      ],
+      "unexpected": [
+        "https://en.wikipedia.org/wiki/Foo_(bar"
+      ]
+    }
+  ],
+  "latency_ms_mean": 0.04867148648701447,
+  "_note": "FROZEN first run of ioc_holdout v1 BEFORE any fix derived from it. v1 is now burned and merged into the dev set.",
+  "_recorded": "2026-12-19"
+}

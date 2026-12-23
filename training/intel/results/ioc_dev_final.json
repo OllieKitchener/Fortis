@@ -1,0 +1,69 @@
+{
+  "cases": 104,
+  "micro": {
+    "precision": 1.0,
+    "recall": 0.9942528735632183,
+    "f1": 0.9971181556195965,
+    "tp": 173,
+    "fp": 0,
+    "fn": 1
+  },
+  "per_type": {
+    "ipv4": {
+      "tp": 43,
+      "fp": 0,
+      "fn": 0
+    },
+    "url": {
+      "tp": 24,
+      "fp": 0,
+      "fn": 0
+    },
+    "email": {
+      "tp": 18,
+      "fp": 0,
+      "fn": 0
+    },
+    "domain": {
+      "tp": 61,
+      "fp": 0,
+      "fn": 1
+    },
+    "sha256": {
+      "tp": 6,
+      "fp": 0,
+      "fn": 0
+    },
+    "sha1": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0
+    },
+    "md5": {
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
+    "ipv6": {
+      "tp": 5,
+      "fp": 0,
+      "fn": 0
+    },
+    "cve": {
+      "tp": 10,
+      "fp": 0,
+      "fn": 0
+    }
+  },
+  "failures": [
+    {
+      "case": "polish-tld",
+      "type": "domain",
+      "missing": [
+        "allegro-login.pl"
+      ],
+      "unexpected": []
+    }
+  ],
+  "latency_ms_mean": 0.04417066346162047
+}

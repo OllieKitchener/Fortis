@@ -11,6 +11,7 @@ from .. import report_intent as ri
 from ..config import settings
 from ..condense import condense_query
 from ..intel import enrich as intel_enrich
+from ..agent import triage as triage_agent
 from ..rag import ROLE_PRESETS
 from ..structured import FORMAT_INSTRUCTIONS, REPAIR_INSTRUCTIONS, detect_structured_output_request, reply_has_valid_diagram, is_valid_gfm_table
 from .report import generate_report_result
@@ -78,6 +79,11 @@ async def chat_endpoint(req: ChatRequest):
         reply = ri.format_report_reply(result, ri.is_stub_backend())
         await _persist_turn(req.engagement_id, req.message, reply)
         return {"reply": reply}
+    triage_kind = triage_agent.detect_triage_request(req.message) if settings.agent_enabled else None
+    if triage_kind:
+        reply = await triage_agent.answer_triage_request(req.engagement_id, req.message, triage_kind)
+        await _persist_turn(req.engagement_id, req.message, reply)
+        return {"reply": reply}
     intel_kind = intel_enrich.detect_intel_request(req.message) if settings.intel_enabled else None
     if intel_kind:
         reply = await asyncio.to_thread(intel_enrich.answer_intel_request, req.engagement_id, req.message, intel_kind)
@@ -119,6 +125,13 @@ async def chat_stream_endpoint(req: ChatRequest):
         async def generator():
             yield reply
         return StreamingResponse(generator(), media_type="text/plain")
+    triage_kind = triage_agent.detect_triage_request(req.message) if settings.agent_enabled else None
+    if triage_kind:
+        reply = await triage_agent.answer_triage_request(req.engagement_id, req.message, triage_kind)
+        await _persist_turn(req.engagement_id, req.message, reply)
+        async def triage_generator():
+            yield reply
+        return StreamingResponse(triage_generator(), media_type="text/plain")
     intel_kind = intel_enrich.detect_intel_request(req.message) if settings.intel_enabled else None
     if intel_kind:
         reply = await asyncio.to_thread(intel_enrich.answer_intel_request, req.engagement_id, req.message, intel_kind)

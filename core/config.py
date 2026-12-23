@@ -97,6 +97,11 @@ class Settings:
     nvd_lookup: bool = os.getenv("FORTIS_NVD_LOOKUP", "0") == "1"
     nvd_api_key: str = os.getenv("NVD_API_KEY", "")
     intel_dir: str = os.path.join(DATA_DIR, "intel")
+    # SOC alert-triage agent (core/agent). The deterministic verdict always runs;
+    # the model step only refines it and is bounded by guardrails.
+    agent_enabled: bool = os.getenv("FORTIS_AGENT_ENABLED", "1") == "1"
+    agent_llm: bool = os.getenv("FORTIS_AGENT_LLM", "1") == "1"
+    agent_llm_timeout: int = _env_int("FORTIS_AGENT_LLM_TIMEOUT", "120")
     # How much VRAM Fortis may plan around when it sizes the context window.
     # 0 = auto (use the free VRAM). With a GPU build, a bigger budget means a
     # bigger context window, which means room for longer reports.

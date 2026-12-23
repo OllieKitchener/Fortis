@@ -1,0 +1,137 @@
+{
+  "dev": {
+    "deterministic": {
+      "cases": 50,
+      "severity_accuracy": 0.92,
+      "within_one": 0.98,
+      "under_triage_rate": 0.06,
+      "over_triage_rate": 0.02,
+      "escalation": {
+        "precision": 1.0,
+        "recall": 0.9642857142857143,
+        "f1": 0.9818181818181818,
+        "tp": 27,
+        "fp": 0,
+        "fn": 1
+      },
+      "techniques": {
+        "precision": 0.9850746268656716,
+        "recall": 1.0,
+        "f1": 0.9924812030075187,
+        "tp": 66,
+        "fp": 1,
+        "fn": 0
+      },
+      "grc_accuracy": 0.98,
+      "unclassified": 4,
+      "missed_but_flagged_for_review": 0,
+      "silent_missed_escalations": 1,
+      "silent_miss_rate": 0.03571428571428571,
+      "by_category": {
+        "ransomware": {
+          "correct": 3,
+          "total": 3
+        },
+        "endpoint": {
+          "correct": 12,
+          "total": 13
+        },
+        "auth": {
+          "correct": 6,
+          "total": 6
+        },
+        "network": {
+          "correct": 4,
+          "total": 5
+        },
+        "web": {
+          "correct": 5,
+          "total": 6
+        },
+        "email": {
+          "correct": 4,
+          "total": 4
+        },
+        "exfil": {
+          "correct": 2,
+          "total": 2
+        },
+        "lateral": {
+          "correct": 1,
+          "total": 1
+        },
+        "identity": {
+          "correct": 4,
+          "total": 5
+        },
+        "info": {
+          "correct": 3,
+          "total": 3
+        },
+        "insider": {
+          "correct": 1,
+          "total": 1
+        },
+        "cloud": {
+          "correct": 1,
+          "total": 1
+        }
+      },
+      "latency_ms_mean": 2.5216613600005644,
+      "misses": [
+        {
+          "id": "kerberoasting",
+          "expected": "High",
+          "got": "Medium",
+          "score": 3,
+          "escalate_expected": true,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "cobalt-strike",
+          "expected": "Critical",
+          "got": "High",
+          "score": 5,
+          "escalate_expected": true,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "pentest-authorised",
+          "expected": "Informational",
+          "got": "Medium",
+          "score": 7,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "proxylogon",
+          "expected": "Critical",
+          "got": "High",
+          "score": 8,
+          "escalate_expected": true,
+          "escalate_got": true,
+          "missing_techniques": [],
+          "extra_techniques": []
+        },
+        {
+          "id": "phish-simulation",
+          "expected": "Informational",
+          "got": "Informational",
+          "score": -1,
+          "escalate_expected": false,
+          "escalate_got": false,
+          "missing_techniques": [],
+          "extra_techniques": [
+            "T1566.002"
+          ]
+        }
+      ]
+    }
+  }
+}

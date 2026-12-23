@@ -40,12 +40,13 @@ python scripts/eval_intel.py --kev            # also check the KEV lookup
 python scripts/check_intel_feeds.py [--nvd]   # one-off check that the LIVE feeds parse (needs internet)
 ```
 
-The labelled dataset is `training/intel/ioc_eval.jsonl` (40 cases: SOC-style alerts, defanged text,
-firewall logs, phishing headers, and 10 *trap-only* cases made of file names, versions, MACs, code
-identifiers that must yield nothing). It was written for this project and is deliberately
-precision-focused: a false positive wastes an analyst's time, so bare domains are only accepted for a
-curated TLD list. Known, documented gaps: bare domains on `.pl`/`.sh`/`.py`/`.rs`/`.md`/`.cc`/`.so`/`.zip`
-(also file extensions) are skipped unless they appear in a URL or e-mail address.
+The labelled datasets, their provenance, label policy, split lifecycle and the full result history are documented in
+`training/intel/README.md`. In short: `ioc_dev.jsonl` has 104 cases (26 are false-positive traps made of file names,
+versions, MAC addresses, GUIDs, git hashes, Java packages...), every case was written for this project, and the
+extractor is deliberately precision-focused: a false positive wastes an analyst's time, so bare domains are only
+accepted for a curated TLD list. Held-out sets were scored once before each round of fixes; on the first IOC held-out
+set precision was 0.92 / recall 0.93 (dev 1.00 / 0.99), which is the realistic expectation for unseen text.
+Validate the datasets with `python scripts/validate_datasets.py`.
 
 ## Limitations (be honest about these in the report)
 

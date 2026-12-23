@@ -32,9 +32,10 @@ _INTERNAL_V4 = [ipaddress.ip_network(n) for n in (
 _DOC_DOMAINS = {"example.com", "example.net", "example.org"}
 
 _REFANG = [
+    (re.compile(r"\\/"), "/"),                                   # JSON-escaped slashes: http:\/\/evil.com
     (re.compile(r"\bhxxp(s?)\b", re.I), r"http\1"),
     (re.compile(r"\bfxp\b", re.I), "ftp"),
-    (re.compile(r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)", re.I), "."),
+    (re.compile(r"\s*(?:\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\))\s*", re.I), "."),   # also "evil [.] com"
     (re.compile(r"\[@\]|\(@\)|\[at\]|\(at\)", re.I), "@"),
     (re.compile(r"\[://\]|\[:/{2}\]"), "://"),
     (re.compile(r"\[:\]"), ":"),
@@ -42,7 +43,7 @@ _REFANG = [
     (re.compile(r"(?<=[A-Za-z0-9-])\s+dot\s+(?=[A-Za-z0-9-])", re.I), "."),
 ]
 
-_URL_RE = re.compile(r"""\b(?:https?|ftp)://[^\s<>"'`]+""", re.I)
+_URL_RE = re.compile(r"""\b(?:https?|ftp)://[^\s<>"'`,]+""", re.I)
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}\b")
 _IPV4_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")
 _IPV6_RE = re.compile(r"(?<![\w:])(?:[A-Fa-f0-9]{0,4}:){2,7}[A-Fa-f0-9]{0,4}(?![\w:])")
@@ -52,8 +53,29 @@ _HASH_RES = {
     "md5": re.compile(r"\b[A-Fa-f0-9]{32}\b"),
 }
 _CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
-_DOMAIN_RE = re.compile(r"(?<![\w@./-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}(?![\w-])")
+_DOMAIN_RE = re.compile(r"(?<![\w@./%-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}(?![\w-])")
 _TRAIL = ".,;:!?)]}>'\"*_"
+_NOT_A_HASH_CONTEXT = re.compile(r"(?:commit|merge|revert|cherry-picked|rev-parse|tag|ref|blob|tree)\s*[:=]?\s*$", re.I)
+_CODE_NAME_CONTEXT = re.compile(r"\b(?:import|package|namespace|using|from)\s+(?:static\s+)?$", re.I)
+
+
+def _trim_url(url: str) -> str:
+    """Strip trailing punctuation but keep a closing ')' that balances an opening '(' (wiki-style URLs)."""
+    while url and url[-1] in _TRAIL:
+        if url[-1] == ")" and url.count("(") >= url.count(")"):
+            break
+        url = url[:-1]
+    return url
+
+
+def _normalise_url(url: str) -> str:
+    """Lower-case the scheme and host (case-insensitive), keep userinfo/path/query exactly."""
+    m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)(.*)$", url, re.S)
+    if not m:
+        return url
+    scheme, authority, rest = m.groups()
+    userinfo, at, hostport = authority.rpartition("@")
+    return f"{scheme.lower()}://{userinfo}{at}{hostport.lower()}{rest}"
 
 
 @dataclass
@@ -75,7 +97,12 @@ class IOC:
         return self.scope == "public" and self.type != "cve"
 
 
+_UNICODE_DOTS = dict.fromkeys(map(ord, "\u3002\uff0e\uff61\u2024"), ".")
+_UNICODE_DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"), "-")
+
+
 def refang(text: str) -> str:
+    text = text.translate(_UNICODE_DOTS).translate(_UNICODE_DASHES)
     for pat, repl in _REFANG:
         text = pat.sub(repl, text)
     return text
@@ -161,7 +188,7 @@ def extract(text: str) -> List[IOC]:
 
     # URLs (and the hosts inside them)
     for m in _URL_RE.finditer(text):
-        url = m.group(0).rstrip(_TRAIL)
+        url = _normalise_url(_trim_url(m.group(0)))
         try:
             host = urlparse(url).hostname
         except ValueError:
@@ -188,6 +215,8 @@ def extract(text: str) -> List[IOC]:
     # Bare domains
     for m in _DOMAIN_RE.finditer(text):
         cand = m.group(0).rstrip(_TRAIL)
+        if _CODE_NAME_CONTEXT.search(text[max(0, m.start() - 20):m.start()]):
+            continue            # "import com.example.app", "package org.foo.bar": a code name, not a host
         if _domain_ok(cand):
             # skip fragments of URLs already captured (e.g. host in a path)
             add("domain", cand.lower(), _scope_for_domain(cand))
@@ -215,7 +244,7 @@ def extract(text: str) -> List[IOC]:
     for kind in ("sha256", "sha1", "md5"):
         for m in _HASH_RES[kind].finditer(text):
             h = m.group(0)
-            if _good_hash(h):
+            if _good_hash(h) and not _NOT_A_HASH_CONTEXT.search(text[max(0, m.start() - 16):m.start()]):
                 add(kind, h.lower())
 
     # CVE IDs

@@ -11,6 +11,7 @@ from ..config import settings
 from .. import store
 from ..analysis import generate_security_report
 from ..intel import enrich as intel_enrich
+from .. import metrics
 from ..reports.docx_report import render_docx
 from ..reports.pptx_report import render_pptx
 from ..reports.pdf_report import render_pdf
@@ -73,7 +74,8 @@ async def generate_report_result(
         }
     try:
         report_intent.enforce_stub_gate(allow_stub)
-        report = await generate_security_report(engagement_id, focus_text)
+        with metrics.scope("report", note=fmt) as timing:
+            report = await generate_security_report(engagement_id, focus_text)
         try:  # deterministic threat-intel section; must never break a report
             report.threat_intel = await asyncio.to_thread(
                 intel_enrich.build_report_section, engagement_id, " ".join(
@@ -89,7 +91,10 @@ async def generate_report_result(
         # engine problems (context too small, model busy, reasoning ate the
         # token budget): show the real reason instead of a bare 500
         return {"error": str(e), "status": 503}
+    agg = getattr(timing, "aggregate", None)
     return {
+        "latency": ({"total_s": agg.total_s, "model_calls": agg.calls, "completion_tokens": agg.completion_tokens,
+                     "tps": agg.tps, "text": metrics.describe(agg)} if agg else None),
         "download_url": f"/report/download/{filename}",
         "filename": filename,
         "format": fmt,

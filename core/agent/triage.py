@@ -135,6 +135,7 @@ class TriageResult:
     catalogue: str = ""
     floor: str = "Informational"
     alert_excerpt: str = ""
+    latency_ms: float = 0.0
 
     def to_dict(self) -> Dict:
         d = dict(self.__dict__)
@@ -565,6 +566,15 @@ def apply_guardrails(base: TriageResult, llm: Dict) -> TriageResult:
 
 
 async def triage(alert: str, engagement_id: Optional[str] = None, use_llm: Optional[bool] = None) -> TriageResult:
+    from .. import metrics
+    t_start = time.perf_counter()
+    with metrics.scope("triage"):
+        result = await _triage(alert, engagement_id, use_llm)
+    result.latency_ms = round((time.perf_counter() - t_start) * 1000, 1)
+    return result
+
+
+async def _triage(alert: str, engagement_id: Optional[str] = None, use_llm: Optional[bool] = None) -> TriageResult:
     tr = _Tracer()
     base = triage_baseline(alert, tr)
     want_llm = settings.agent_llm if use_llm is None else use_llm
@@ -688,6 +698,8 @@ def to_markdown(r: TriageResult, title: str = "SOC triage") -> str:
     out += [f"- guardrail: {_md(g)}" for g in r.guardrails]
     out.append(f"- model step: {_md(r.llm_note or 'not run')}")
     out.append("- tools: " + " -> ".join(f"{s['tool']} ({s['ms']} ms)" for s in r.trace))
+    if r.latency_ms:
+        out.append(f"- total time: {r.latency_ms / 1000:.2f} s" + (" (includes the model step)" if r.llm_used else " (deterministic, no model call)"))
     return "\n".join(out).rstrip() + "\n"
 
 

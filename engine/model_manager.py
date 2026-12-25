@@ -20,6 +20,7 @@ if it changes upstream. The active model is recorded in a small JSON state
 file next to the weights so the engine knows what to load after restart.
 """
 import json
+import time
 import logging
 import os
 import threading
@@ -129,32 +130,95 @@ _LOCK = threading.Lock()
 
 # ---- Active model state ---------------------------------------------------
 
-def current_selection() -> Optional[str]:
-    """Absolute path of the selected GGUF, if it exists on disk."""
+def _read_state() -> dict:
     try:
-        with open(_STATE_FILE) as f:
-            path = json.load(f).get("path")
-        if path and os.path.isfile(path):
-            return path
+        with open(_STATE_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception:
-        pass
+        return {}
+
+
+def _write_state(state: dict) -> None:
+    """Atomic write: a crash or a second process can never leave half a file behind."""
+    os.makedirs(os.path.dirname(_STATE_FILE), exist_ok=True)
+    tmp = f"{_STATE_FILE}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.replace(tmp, _STATE_FILE)
+
+
+def _tier_for_filename(name: str) -> str:
+    low = (name or "").lower()
+    for tier_id, info in TIERS.items():
+        if any(m in low for m in info["match"]):
+            return tier_id
+    return "custom"
+
+
+def current_selection() -> Optional[str]:
+    """Absolute path of the selected GGUF, if it exists on disk.
+
+    Self-healing: if the saved path is gone but a model with the same file name
+    exists in the models directory (data folder moved, drive letter changed,
+    models re-downloaded), the selection follows it and the file is repaired.
+    """
+    st = _read_state()
+    path = st.get("path")
+    if path and os.path.isfile(path):
+        return path
+    name = st.get("filename") or (os.path.basename(path) if path else None)
+    if name:
+        for m in list_local_models():
+            if m["name"] == name:
+                try:
+                    _write_state({**st, "path": os.path.abspath(m["path"])})
+                except OSError:
+                    pass
+                return m["path"]
     return None
 
 
 def current_tier() -> Optional[str]:
     path = current_selection()
-    if not path:
-        return None
-    name = os.path.basename(path).lower()
-    for tier_id, info in TIERS.items():
-        if any(m in name for m in info["match"]):
-            return tier_id
-    return "custom"
+    return _tier_for_filename(os.path.basename(path)) if path else None
 
 
 def set_selection(path: str) -> None:
-    with open(_STATE_FILE, "w") as f:
-        json.dump({"path": os.path.abspath(path)}, f)
+    """Remember *path* as the model to use. Keeps the learned GPU settings only for the same model file."""
+    st = _read_state()
+    name = os.path.basename(path)
+    keep = {"last_good": st["last_good"]} if st.get("filename") == name and "last_good" in st else {}
+    _write_state({"path": os.path.abspath(path), "filename": name, "tier": _tier_for_filename(name),
+                  "saved_at": time.time(), **keep})
+
+
+_LAST_GOOD_MAX_AGE_S = 7 * 24 * 3600
+_LAST_GOOD_VRAM_TOLERANCE_GB = 1.0
+
+
+def record_last_good(path: str, n_gpu_layers: int, n_ctx: int, free_vram_gb: float = 0.0) -> None:
+    """Remember the GPU/context settings that loaded successfully, so the next start does not
+    waste time re-trying an offload level that is known to fail on this machine."""
+    st = _read_state()
+    st.update(path=os.path.abspath(path), filename=os.path.basename(path), tier=_tier_for_filename(os.path.basename(path)))
+    st["last_good"] = {"n_gpu_layers": int(n_gpu_layers), "n_ctx": int(n_ctx),
+                       "free_vram_gb": round(float(free_vram_gb), 1), "saved_at": time.time()}
+    st.setdefault("saved_at", time.time())
+    _write_state(st)
+
+
+def last_good(path: str, free_vram_gb: float = 0.0) -> Optional[dict]:
+    """The remembered settings for this model, if recent and the free VRAM is still similar."""
+    st = _read_state()
+    lg = st.get("last_good")
+    if not lg or st.get("filename") != os.path.basename(path):
+        return None
+    if time.time() - lg.get("saved_at", 0) > _LAST_GOOD_MAX_AGE_S:
+        return None
+    if abs(lg.get("free_vram_gb", 0.0) - free_vram_gb) > _LAST_GOOD_VRAM_TOLERANCE_GB:
+        return None
+    return lg
 
 
 def list_local_models() -> list:

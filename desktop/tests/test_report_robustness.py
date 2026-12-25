@@ -64,17 +64,17 @@ def test_engine_overflow_is_not_reported_as_malformed_json(monkeypatch):
     assert len(calls) == 1          # not retried: retrying cannot help
 
 
-def test_garbage_json_is_retried_once_then_reported(monkeypatch):
+def test_garbage_json_gets_repair_retries_then_a_specific_error(monkeypatch):
     calls = []
 
     async def garbage(messages, **kw):
-        calls.append(1)
+        calls.append(kw)
         return "not json at all"
 
     monkeypatch.setattr(analysis, "chat", garbage)
     with pytest.raises(analysis.MalformedModelOutput, match="malformed"):
         asyncio.run(analysis._call_json("sys", "user"))
-    assert len(calls) == 2
+    assert len(calls) == 3                                  # 1 normal + 2 repair retries (see test_analysis_retry.py)
 
 
 # ---------- prompts are sized to the model window ----------

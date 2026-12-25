@@ -26,6 +26,11 @@ import tempfile
 _tmp = tempfile.mkdtemp(prefix="fortis-test-")
 
 os.environ["EMBEDDING_BACKEND"] = "hash-stub"
+# Everything persistent (saved model selection, models dir, intel cache, metrics...) goes under the temp dir.
+# Before this, test_tiers_roles.py wrote a fake temp-folder model into the REAL %APPDATA%/Fortis/models/active_model.json
+# on every run of the setup self-test, which is why the app "forgot" the user's model.
+os.environ["FORTIS_DATA_DIR"] = _tmp
+os.environ["FORTIS_MODELS_DIR"] = os.path.join(_tmp, "models")
 os.environ["DB_PATH"] = os.path.join(_tmp, "engagements.sqlite3")
 os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_tmp, "chroma")
 os.environ["UPLOAD_DIR"] = os.path.join(_tmp, "uploads")
@@ -51,3 +56,45 @@ def _isolated_intel(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "intel_enabled", True)
     kev._state.update(catalogue=None, last_fail=0.0)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _isolated_model_state(monkeypatch, tmp_path):
+    """Every test gets its own saved-model file and models dir, so one test's 'last good GPU settings'
+    or selection can never leak into the next."""
+    from core.config import settings
+    import engine.model_manager as mm
+    models = tmp_path / "models_state"
+    models.mkdir()
+    monkeypatch.setattr(settings, "models_dir", str(models))
+    monkeypatch.setattr(mm, "_STATE_FILE", str(models / "active_model.json"))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _model_is_present_by_default(monkeypatch):
+    """The report/chat tests mock the model call itself, and expect the 'no model loaded' stub gate to be
+    OFF. They used to get that by accident, from a fake model that an earlier test had saved as the selection
+    in the real data dir. State it explicitly instead; tests that exercise the gate patch it back to True."""
+    import core.report_intent as ri
+    monkeypatch.setattr(ri, "is_stub_backend", lambda: False)
+    try:                       # the desktop orchestrator imported the function by name, so patch its reference too
+        import server.orchestration as orch
+        monkeypatch.setattr(orch, "is_stub_backend", lambda: False)
+    except Exception:
+        pass
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _isolated_metrics(monkeypatch, tmp_path):
+    """Latency samples and failure diagnostics go to the test's own temp dir; the recorder starts empty."""
+    from core.config import settings
+    from core import metrics
+    monkeypatch.setattr(settings, "metrics_dir", str(tmp_path / "metrics"))
+    monkeypatch.setattr(settings, "diagnostics_dir", str(tmp_path / "diagnostics"))
+    metrics.recorder._loaded_from = None
+    metrics.recorder._samples.clear()
+    yield
+    metrics.recorder._loaded_from = None
+    metrics.recorder._samples.clear()

@@ -97,6 +97,11 @@ class Settings:
     nvd_lookup: bool = os.getenv("FORTIS_NVD_LOOKUP", "0") == "1"
     nvd_api_key: str = os.getenv("NVD_API_KEY", "")
     intel_dir: str = os.path.join(DATA_DIR, "intel")
+    metrics_dir: str = os.path.join(DATA_DIR, "metrics")
+    diagnostics_dir: str = os.path.join(DATA_DIR, "diagnostics")
+    # Keep the llama.cpp prompt/KV cache between chat requests (faster follow-ups, but it is stale-state risk).
+    # Default off: every request starts from a clean context. JSON/analysis calls ALWAYS start clean.
+    prompt_cache: bool = os.getenv("FORTIS_PROMPT_CACHE", "0") == "1"
     # SOC alert-triage agent (core/agent). The deterministic verdict always runs;
     # the model step only refines it and is bounded by guardrails.
     agent_enabled: bool = os.getenv("FORTIS_AGENT_ENABLED", "1") == "1"
@@ -172,6 +177,6 @@ def _normalize_rag_level(value: str) -> str:
 settings = Settings()
 settings.rag_level = _normalize_rag_level(settings.rag_level)
 
-for d in (settings.chroma_persist_dir, settings.upload_dir, settings.report_dir, settings.models_dir, settings.intel_dir):
+for d in (settings.chroma_persist_dir, settings.upload_dir, settings.report_dir, settings.models_dir, settings.intel_dir, settings.metrics_dir, settings.diagnostics_dir):
     os.makedirs(d, exist_ok=True)
 os.makedirs(os.path.dirname(settings.db_path), exist_ok=True)

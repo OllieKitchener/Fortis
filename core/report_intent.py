@@ -112,5 +112,6 @@ def format_report_reply(result: Dict, is_stub: bool) -> str:
         f"{eng.get('engagement_name', '')} ({result['format'].upper()})\n\n"
         f"- Findings: {result['findings_count']}\n"
         f"- Overall risk rating: **{result['overall_risk_rating']}**\n"
-        f"- [Download the report]({result['download_url']})"
+        + (f"- Generated in {result['latency']['text']}\n" if result.get("latency") else "")
+        + f"- [Download the report]({result['download_url']})"
     )

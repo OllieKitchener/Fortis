@@ -19,6 +19,7 @@ import time
 from typing import List, Dict, Optional
 
 from core.config import settings
+from core import metrics
 from core.errors import GenerationTruncated
 
 logger = logging.getLogger(__name__)
@@ -244,6 +245,35 @@ def _oom_ladder(attempted: int) -> List[int]:
     return steps
 
 
+def _free_vram_now() -> float:
+    try:
+        from engine.hardware import can_use_gpu, gpu_free_vram_gb
+        return gpu_free_vram_gb() if can_use_gpu() else 0.0
+    except Exception:
+        return 0.0
+
+
+def _remembered_settings(path: str) -> Optional[dict]:
+    try:
+        from engine import model_manager
+        return model_manager.last_good(path, _free_vram_now())
+    except Exception:
+        return None
+
+
+def _remember_model(path: str, n_gpu: int) -> None:
+    """After a successful load: remember this model as the one to use next time (even if it was picked
+    automatically rather than clicked in the picker) and which GPU settings worked. Never fatal."""
+    try:
+        from engine import model_manager
+        if not os.getenv("FORTIS_MODEL_PATH"):
+            if model_manager.current_selection() != path:
+                model_manager.set_selection(path)
+            model_manager.record_last_good(path, n_gpu, settings.n_ctx, _free_vram_now())
+    except Exception as e:
+        logger.warning("Could not remember the loaded model: %s", e)
+
+
 def _load_sync() -> None:
     """Blocking load. Caller must hold _LOCK."""
     path = current_model_path()
@@ -269,6 +299,14 @@ def _load_sync() -> None:
             first = settings.n_gpu_layers
             if first == -1:
                 first = _auto_gpu_layers(path)
+                lg = _remembered_settings(path)
+                if lg is not None:
+                    logger.info("Using the settings that loaded this model last time: n_gpu_layers=%d n_ctx=%d",
+                                lg["n_gpu_layers"], lg["n_ctx"])
+                    first = lg["n_gpu_layers"]
+                    if not os.getenv("FORTIS_N_CTX"):
+                        grown_ctx = min(grown_ctx, lg["n_ctx"])
+                        settings.n_ctx = grown_ctx
         # (gpu layers, context). A grown context that does not fit is dropped
         # back to the tier default before GPU layers are given up.
         attempts = [(first, grown_ctx)]
@@ -324,6 +362,7 @@ def _load_sync() -> None:
         _STATE["model"] = llm
         _STATE["path"] = path
         _STATE["error"] = None
+        _remember_model(path, n_gpu)
         _STATE["offload_level"] = n_gpu
         logger.info("Model ready in %.1fs (n_gpu_layers=%d, n_ctx=%d)", time.time() - t0, n_gpu, settings.n_ctx)
     except Exception as e:
@@ -492,7 +531,7 @@ def _handler_for(llm):
     )
 
 
-def _complete(llm, messages, temperature, max_tokens, stream=False, json_mode=False):
+def _complete(llm, messages, temperature, max_tokens, stream=False, json_mode=False, use_grammar=None):
     kw = dict(
         messages=messages,
         max_tokens=max_tokens,
@@ -500,7 +539,7 @@ def _complete(llm, messages, temperature, max_tokens, stream=False, json_mode=Fa
         stop=_STOP_TOKENS,
         stream=stream,
     )
-    if json_mode and settings.json_grammar:
+    if json_mode and (settings.json_grammar if use_grammar is None else use_grammar):
         kw["response_format"] = {"type": "json_object"}
     try:
         if _STATE.get("think_toggle"):
@@ -517,14 +556,80 @@ def _complete(llm, messages, temperature, max_tokens, stream=False, json_mode=Fa
         raise
 
 
+# ----------------------------------------------------------------------------
+# clean context + measurement helpers
+# ----------------------------------------------------------------------------
+
+def _reset_llm_context(llm) -> None:
+    """Forget everything the model context remembers from earlier requests.
+
+    llama.cpp keeps the KV cache of the previous request and re-uses it when a new prompt starts with the same
+    tokens. That is a speed-up for a conversation but a stale-state risk for independent requests such as the
+    analysis calls of a report, which all start with the same long system prompt. Independent requests therefore
+    always start from a clean context (it costs one extra prompt evaluation)."""
+    try:
+        llm.reset()
+    except Exception:
+        pass
+    ctx = getattr(llm, "_ctx", None)
+    for name in ("kv_cache_clear", "memory_clear"):
+        fn = getattr(ctx, name, None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                pass
+            break
+
+
+def reset_context() -> None:
+    """Public: start the next request from a clean model context (used between analysis retries)."""
+    llm = _STATE.get("model")
+    if llm is None:
+        return
+    if _INFER_LOCK.acquire(timeout=5):
+        try:
+            _reset_llm_context(llm)
+        finally:
+            _INFER_LOCK.release()
+
+
+def _count_tokens(llm, text: str) -> int:
+    try:
+        return len(llm.tokenize((text or "").encode("utf-8"), add_bos=False))
+    except Exception:
+        return max(0, len(text or "") // 3)
+
+
+def _prompt_tokens(llm, messages) -> int:
+    return sum(_count_tokens(llm, m.get("content", "")) + 6 for m in messages)
+
+
+def _config_snapshot() -> dict:
+    return dict(model=os.path.basename(_STATE.get("path") or ""), backend=_backend_wheel(),
+                n_gpu_layers=int(_STATE.get("offload_level") or 0), n_ctx=int(settings.n_ctx))
+
+
+# ----------------------------------------------------------------------------
+# chat / chat_stream
+# ----------------------------------------------------------------------------
+
 async def chat(
     messages: List[Dict[str, str]],
     temperature: float = 0.2,
     json_mode: bool = False,
     max_tokens: int | None = None,
+    use_grammar: Optional[bool] = None,
 ) -> str:
+    t0 = time.perf_counter()
     loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, ensure_loaded)  # never block the event loop
+    kind = "json" if json_mode else "chat"
+    try:
+        await loop.run_in_executor(None, ensure_loaded)  # never block the event loop
+    except Exception as e:
+        metrics.record(kind, ok=False, error=str(e)[:160], total_s=time.perf_counter() - t0)
+        raise
+    t_loaded = time.perf_counter()
     llm = _STATE["model"]
     # Resolve the default outside the executor closure: assigning to
     # max_tokens inside run() would make it a closure-local name and the
@@ -533,18 +638,29 @@ async def chat(
     # never ask for more reply tokens than the window can hold next to the prompt
     est_prompt = sum(len(m.get("content", "")) for m in messages) // 3 + 64
     limit = min(limit, max(64, settings.n_ctx - est_prompt - 32))  # only ever lowers a request
+    timing: Dict[str, float] = {}
+    usage: Dict[str, int] = {}
 
     def run() -> str:
+        t_wait = time.perf_counter()
         if not _INFER_LOCK.acquire(timeout=_LOCK_WAIT_S):
             raise RuntimeError(_BUSY_MSG)
+        timing["lock_wait"] = time.perf_counter() - t_wait
+        timing["t_lock"] = time.perf_counter()
         try:
-            out = _complete(llm, messages, temperature, limit, json_mode=json_mode)
+            if json_mode or not settings.prompt_cache:
+                _reset_llm_context(llm)
+            out = _complete(llm, messages, temperature, limit, json_mode=json_mode, use_grammar=use_grammar)
         except ValueError as ve:
             raise _friendly_engine_error(ve) from ve
         finally:
             _INFER_LOCK.release()
+            timing["t_end"] = time.perf_counter()
         choice = out["choices"][0]
         raw = choice["message"].get("content", "") or ""
+        u = out.get("usage") or {}
+        usage["prompt"] = int(u.get("prompt_tokens") or 0) or _prompt_tokens(llm, messages)
+        usage["completion"] = int(u.get("completion_tokens") or 0) or _count_tokens(llm, raw)
         content = _clean(raw)
         if json_mode and choice.get("finish_reason") == "length":
             raise GenerationTruncated(content, limit)
@@ -554,56 +670,102 @@ async def chat(
             content = _extract_json_text(content)
         return content
 
-    return await loop.run_in_executor(None, run)
+    ok, err = True, ""
+    try:
+        return await loop.run_in_executor(None, run)
+    except Exception as e:
+        ok, err = False, f"{type(e).__name__}: {str(e)[:140]}"
+        raise
+    finally:
+        t_end = timing.get("t_end", time.perf_counter())
+        t_lock = timing.get("t_lock", t_end)
+        metrics.record(
+            kind, ok=ok, error=err, prompt_tokens=usage.get("prompt", 0), completion_tokens=usage.get("completion", 0),
+            total_s=time.perf_counter() - t0, queue_s=(t_loaded - t0) + timing.get("lock_wait", 0.0),
+            gen_s=max(0.0, t_end - t_lock), **_config_snapshot())
 
 
 async def chat_stream(
     messages: List[Dict[str, str]], temperature: float = 0.2
 ):
+    t0 = time.perf_counter()
     loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, ensure_loaded)  # never block the event loop
+    try:
+        await loop.run_in_executor(None, ensure_loaded)  # never block the event loop
+    except Exception as e:
+        metrics.record("stream", ok=False, error=str(e)[:160], total_s=time.perf_counter() - t0)
+        raise
+    t_loaded = time.perf_counter()
     llm = _STATE["model"]
     queue: asyncio.Queue = asyncio.Queue()
     cancel = threading.Event()  # set when the consumer goes away
+    st: Dict[str, float] = {"tokens": 0}
 
     limit = _generation_limit(messages, 2048)
 
     def run():
+        t_wait = time.perf_counter()
         if not _INFER_LOCK.acquire(timeout=_LOCK_WAIT_S):
             loop.call_soon_threadsafe(queue.put_nowait, ("error", _BUSY_MSG))
             return
+        st["lock_wait"] = time.perf_counter() - t_wait
+        st["t_lock"] = time.perf_counter()
         try:
+            if not settings.prompt_cache:
+                _reset_llm_context(llm)
             stream = _complete(llm, messages, temperature, limit, stream=True)
             filt = _ThinkFilter(assume_reasoning=_assume_reasoning())
             for part in stream:
                 if cancel.is_set():
                     break  # client disconnected: free the model for the next request
+                now = time.perf_counter()
                 delta = part["choices"][0].get("delta", {})
-                piece = filt.feed(delta.get("content") or "")
+                text = delta.get("content") or ""
+                if text:
+                    st["tokens"] += 1
+                    st.setdefault("t_first", now)
+                piece = filt.feed(text)
                 if piece:
+                    st.setdefault("t_visible", time.perf_counter())
                     loop.call_soon_threadsafe(queue.put_nowait, ("t", piece))
             if not cancel.is_set():
                 tail = filt.finish()
                 if tail:
+                    st.setdefault("t_visible", time.perf_counter())
                     loop.call_soon_threadsafe(queue.put_nowait, ("t", tail))
             loop.call_soon_threadsafe(queue.put_nowait, ("done", ""))
         except Exception as e:
             loop.call_soon_threadsafe(queue.put_nowait, ("error", str(_friendly_engine_error(e))))
         finally:
+            st["t_end"] = time.perf_counter()
             _INFER_LOCK.release()
 
     threading.Thread(target=run, daemon=True).start()
+    ok, err = True, ""
     try:
         while True:
             kind, payload = await queue.get()
             if kind == "t":
                 yield payload
             elif kind == "error":
+                ok, err = False, payload[:160]
                 raise RuntimeError(payload)
             else:
                 break
+    except GeneratorExit:
+        ok, err = False, "cancelled by the client"
+        raise
     finally:
         cancel.set()
+        t_lock = st.get("t_lock")
+        t_end = st.get("t_end") or time.perf_counter()
+        metrics.record(
+            "stream", ok=ok, error=err, prompt_tokens=_prompt_tokens(llm, messages), completion_tokens=int(st["tokens"]),
+            total_s=time.perf_counter() - t0, queue_s=(t_loaded - t0) + st.get("lock_wait", 0.0),
+            gen_s=max(0.0, t_end - t_lock) if t_lock else 0.0,
+            ttft_s=(st["t_first"] - t_lock) if (t_lock and "t_first" in st) else None,
+            first_visible_s=(st["t_visible"] - t_lock) if (t_lock and "t_visible" in st) else None,
+            **_config_snapshot())
 
 
 def _is_cuda_oom_error(e: Exception) -> bool:

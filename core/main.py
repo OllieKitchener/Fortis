@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .frameworks import seed_all_frameworks, FRAMEWORK_NAMES
 from engine import check_model_available
 from .store import init_db
-from .routers import upload, chat, report, engagements, intel, agent
+from .routers import upload, chat, report, engagements, intel, agent, metrics as metrics_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -26,6 +26,7 @@ app.include_router(chat.router)
 app.include_router(report.router)
 app.include_router(intel.router)
 app.include_router(agent.router)
+app.include_router(metrics_router.router)
 
 
 @app.on_event("startup")

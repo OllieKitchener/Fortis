@@ -46,13 +46,22 @@ async def chat(
     temperature: float = 0.2,
     json_mode: bool = False,
     max_tokens: int | None = None,
+    use_grammar: bool | None = None,
 ) -> str:
     backend = _resolve()
     if backend == "llama":
         from engine.llama_engine import chat as llama_chat
-        return await llama_chat(messages, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
+        extra = {} if use_grammar is None else {"use_grammar": use_grammar}
+        return await llama_chat(messages, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens, **extra)
     from engine.stub_backend import chat as stub_chat
     return await stub_chat(messages, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
+
+
+def reset_context() -> None:
+    """Start the next model request from a clean context (no-op for the stub backend)."""
+    if _resolve() == "llama":
+        from engine.llama_engine import reset_context as _reset
+        _reset()
 
 
 async def chat_stream(
